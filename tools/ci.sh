@@ -461,7 +461,12 @@ cleanup() {
     fi
   fi
   if (( IME_SAVED )) && [[ -n "$OLD_IME" && "$OLD_IME" != "null" ]]; then
-    adb_ shell ime set "$OLD_IME" >/dev/null 2>&1 || true
+    adb_ shell ime enable "$OLD_IME" >/dev/null 2>&1 || true
+    if ! adb_ shell ime set "$OLD_IME" >/dev/null 2>&1 ||
+       [[ "$(adb_ shell settings get secure default_input_method 2>/dev/null | tr -d '\r')" != "$OLD_IME" ]]; then
+      printf 'ci: WARNING could not restore IME %s\n' "$OLD_IME" >&2
+      status=1
+    fi
   fi
 
   if (( PRIVATE_TEARDOWN_DONE == 0 && STALE_CLEANUP_IN_PROGRESS == 0 )); then
@@ -598,11 +603,15 @@ IME_SAVED=1
 case "$OLD_IME" in
   *agentdevice*|*TestInputMethodService*)
     REAL_IME="$(adb_ shell ime list -s 2>/dev/null | tr -d '\r' |
-      grep -Ev 'agentdevice|TestInputMethodService' | head -n1)"
-    if [[ -n "$REAL_IME" ]]; then
-      adb_ shell ime set "$REAL_IME" >/dev/null 2>&1 || true
-      info "using real IME $REAL_IME for keyboard checks"
-    fi
+      grep -Ev 'agentdevice|TestInputMethodService|voiceime|tts' | head -n1 || true)"
+    [[ -n "$REAL_IME" ]] ||
+      die "no usable real IME; refusing to run the keyboard checks with the T3 test IME"
+    adb_ shell ime enable "$REAL_IME" >/dev/null 2>&1 || true
+    adb_ shell ime set "$REAL_IME" >/dev/null 2>&1 ||
+      die "could not select real IME $REAL_IME"
+    [[ "$(adb_ shell settings get secure default_input_method 2>/dev/null | tr -d '\r')" == "$REAL_IME" ]] ||
+      die "IME did not switch to $REAL_IME"
+    info "using real IME $REAL_IME for keyboard checks"
     ;;
 esac
 
