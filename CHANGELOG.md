@@ -8,6 +8,9 @@
 - The Compose BOM is applied in each feature module that consumes
   `material-icons`, so the icon versions resolve independently of
   `core-designsystem`; `activity-compose` is aligned at 1.11.0.
+- Android unit-test coverage follows AGP's built-in Kotlin class output; the
+  JaCoCo task now fails if a module produces no classes instead of uploading
+  an empty report.
 - NDK 27.0.12077973 is pinned in `app` and `terminal-ghostty`; without it AGP
   9.5's missing NDK 28.2 silently left the release `libghostty_android.so`
   unstripped. The arm64 release APK is 3,412,884 bytes versus 3,463,115 for
