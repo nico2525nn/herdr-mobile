@@ -1,7 +1,6 @@
 plugins {
     alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -18,6 +17,10 @@ val requireSigning = providers.gradleProperty("requireSigning").isPresent
 android {
     namespace = "dev.herdr.mobile"
     compileSdk = 37
+    // AGP 9.5 defaults to NDK 28.2 (not installed here). The app's strip task
+    // silently left libghostty_android.so unstripped without a usable NDK;
+    // pin the same 27.0 toolchain as :terminal-ghostty.
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "dev.herdr.mobile"
@@ -125,14 +128,12 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 }
-
 dependencies {
     // Generated startup profile (see :baselineprofile). Consumed by the
     // baselineprofile plugin; it does not ship as a runtime dependency.

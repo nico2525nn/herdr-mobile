@@ -2,7 +2,6 @@ plugins {
     // AGP/Kotlin are already on the classpath (other modules apply them):
     // pinning a version here makes Gradle reject the request.
     id("com.android.test")
-    id("org.jetbrains.kotlin.android")
     alias(libs.plugins.androidx.baselineprofile)
 }
 
@@ -33,14 +32,12 @@ android {
             matchingFallbacks += listOf("release")
         }
     }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 }
-
 dependencies {
     implementation(libs.androidx.test.ext.junit)
     implementation(libs.androidx.test.uiautomator)
