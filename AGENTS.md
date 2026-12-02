@@ -207,11 +207,15 @@ instrumented suites are not run, and APKs are not signed.
 ## Runtime/Tooling Preferences
 
 - **Android:** compile/target SDK 37, min SDK 26, JDK 21 in CI, Java/Kotlin target 17.
-- **Gradle:** wrapper 8.14.3, AGP 8.13.2, Kotlin 2.2.10, Compose BOM 2026.06.01,
-  Material3 1.4.0. Configuration cache, parallel and build cache are enabled.
+- **Gradle:** wrapper 9.8.1, AGP 9.5.1, Kotlin 2.2.21, Compose BOM 2026.09.00,
+  Material3 1.5.0. Android modules use AGP's built-in Kotlin; `:core-model`
+  keeps `org.jetbrains.kotlin.jvm`. Configuration cache, parallel and build
+  cache are enabled.
 - **Rust:** stable toolchain, edition 2021; daemon uses Tokio 1.53, axum 0.8,
   pinned dependencies. `cargo test --release --offline` is the local gate.
-- **Native:** CMake 3.22.1, C++17, static STL, four vendored ABIs; NDK follows AGP.
+- **Native:** CMake 3.22.1, C++17, static STL, four vendored ABIs; NDK
+  27.0.12077973 pinned (AGP 9.5's preferred 28.2 is not installed on this host),
+  with 16 KB page alignment.
 - **Scripts:** `adb`, `curl`, Python 3 + Pillow, `herdr >= 0.9.5`, `nm`, `rsync`,
   `systemctl --user`, `apksigner`, `gh`, and a bootable API 37 AVD/KVM for smoke.
 - **Installer:** `install.sh` downloads a release asset or builds the tagged source,

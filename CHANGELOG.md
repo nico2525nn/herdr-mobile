@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.5.4 — 2026-12-02
+
+- Build: AGP 9.5.1, Gradle 9.8.1, Kotlin 2.2.21, Compose BOM 2026.09.00 and
+  Material3 1.5.0. Android modules use AGP's built-in Kotlin; no app source
+  changes.
+- The Compose BOM is applied in each feature module that consumes
+  `material-icons`, so the icon versions resolve independently of
+  `core-designsystem`.
+- NDK 27.0.12077973 is pinned in `app` and `terminal-ghostty`; without it AGP
+  9.5's missing NDK 28.2 silently left the release `libghostty_android.so`
+  unstripped. The arm64 release APK is 3,413,216 bytes versus 3,463,115 for
+  2.5.3.
+
 ## 2.5.3 — 2026-11-25
 
 - Updated the vendored terminal engine to **libghostty-vt 1.0.2**. Rebuilt all
