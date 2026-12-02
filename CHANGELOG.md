@@ -10,8 +10,8 @@
   `core-designsystem`; `activity-compose` is aligned at 1.11.0.
 - NDK 27.0.12077973 is pinned in `app` and `terminal-ghostty`; without it AGP
   9.5's missing NDK 28.2 silently left the release `libghostty_android.so`
-  unstripped. The arm64 release APK is 3,413,216 bytes versus 3,463,115 for
-  2.5.3.
+  unstripped. The arm64 release APK is 3,412,884 bytes versus 3,463,115 for
+  2.5.3 (−50,231 bytes, −1.45%).
 
 ## 2.5.3 — 2026-11-25
 
