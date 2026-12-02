@@ -50,8 +50,14 @@ fun Project.configureUnitTestCoverage() {
             if (androidModule) {
                 // Debug only: adding release too trips JaCoCo's
                 // "different class with same name" because both variants are
-                // compiled from the same sources.
-                files(fileTree(buildDir) { include("tmp/kotlin-classes/debug/**") })
+                // compiled from the same sources. AGP 9's built-in Kotlin
+                // writes here, not to the old kotlin-android tmp/ tree.
+                files(
+                    fileTree(buildDir) {
+                        include("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes/**")
+                    },
+                    fileTree(buildDir) { include("intermediates/javac/debug/classes/**") },
+                )
             } else {
                 files(
                     fileTree(buildDir) { include("classes/kotlin/main/**") },
@@ -66,6 +72,16 @@ fun Project.configureUnitTestCoverage() {
             html.required.set(true)
             xml.outputLocation.set(buildDir.file("reports/jacoco/$name/report.xml"))
             html.outputLocation.set(buildDir.dir("reports/jacoco/$name/html"))
+        }
+        doLast {
+            // A wrong class path used to upload an empty Android report while
+            // the build stayed green. Fail loud instead.
+            val xml = reports.xml.outputLocation.get().asFile
+            if (!xml.isFile || !xml.readText().contains("<class ")) {
+                throw GradleException(
+                    "JaCoCo report for $path has no classes (check the built-in Kotlin output path)",
+                )
+            }
         }
     }
 }
