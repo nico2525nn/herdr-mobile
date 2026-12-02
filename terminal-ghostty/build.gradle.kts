@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
 }
 
 // Vendored MIT terminal engine (SagerNet/libghostty-android) on top of
@@ -9,6 +8,9 @@ plugins {
 android {
     namespace = "io.github.sagernet.libghostty"
     compileSdk = 37
+    // AGP 9.5 prefers NDK 28.2, which is not installed on this host; 27.0 is
+    // the toolchain that produced the current vendored engine and is supported.
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         minSdk = 26
@@ -34,14 +36,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 }
-
 dependencies {
     api(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)
