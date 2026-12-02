@@ -7,7 +7,7 @@
   changes.
 - The Compose BOM is applied in each feature module that consumes
   `material-icons`, so the icon versions resolve independently of
-  `core-designsystem`.
+  `core-designsystem`; `activity-compose` is aligned at 1.11.0.
 - NDK 27.0.12077973 is pinned in `app` and `terminal-ghostty`; without it AGP
   9.5's missing NDK 28.2 silently left the release `libghostty_android.so`
   unstripped. The arm64 release APK is 3,413,216 bytes versus 3,463,115 for
