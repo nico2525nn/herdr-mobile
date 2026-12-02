@@ -81,6 +81,8 @@ REVERSE_SET=0
 OLD_REVERSE=""
 OLD_SHOW_IME=""
 SHOW_IME_SAVED=0
+OLD_IME=""
+IME_SAVED=0
 
 mkdir -p "$LOG_DIR" "$ARTIFACTS"
 
@@ -458,6 +460,9 @@ cleanup() {
       adb_ shell settings put secure show_ime_with_hard_keyboard "$OLD_SHOW_IME" >/dev/null 2>&1
     fi
   fi
+  if (( IME_SAVED )) && [[ -n "$OLD_IME" && "$OLD_IME" != "null" ]]; then
+    adb_ shell ime set "$OLD_IME" >/dev/null 2>&1 || true
+  fi
 
   if (( PRIVATE_TEARDOWN_DONE == 0 && STALE_CLEANUP_IN_PROGRESS == 0 )); then
     ( stop_private_daemon ) >/dev/null 2>&1 || true
@@ -584,6 +589,22 @@ fi
 OLD_SHOW_IME="$(adb_ shell settings get secure show_ime_with_hard_keyboard 2>/dev/null | tr -d '\r')"
 SHOW_IME_SAVED=1
 adb_ shell settings put secure show_ime_with_hard_keyboard 1 >/dev/null 2>&1 || true
+# T3's agent-device installs a TestInputMethodService that reports
+# mInputShown=true without ever drawing a keyboard. The smoke's back/IME
+# checks then navigate Home on a real key. Use a real IME for the run and
+# restore the original at teardown.
+OLD_IME="$(adb_ shell settings get secure default_input_method 2>/dev/null | tr -d '\r')"
+IME_SAVED=1
+case "$OLD_IME" in
+  *agentdevice*|*TestInputMethodService*)
+    REAL_IME="$(adb_ shell ime list -s 2>/dev/null | tr -d '\r' |
+      grep -Ev 'agentdevice|TestInputMethodService' | head -n1)"
+    if [[ -n "$REAL_IME" ]]; then
+      adb_ shell ime set "$REAL_IME" >/dev/null 2>&1 || true
+      info "using real IME $REAL_IME for keyboard checks"
+    fi
+    ;;
+esac
 
 if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
   say "building daemon"
