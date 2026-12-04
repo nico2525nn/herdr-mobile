@@ -25,6 +25,8 @@ state-contract change. Screenshots and before/after comparisons:
   state, press-morphing `ButtonShapes` on buttons, icon buttons and key caps,
   connected toggle buttons for the Keys/Input switch, emphasized type for the
   selected rail chip.
+  Host-profile tiles activate on a full-tile tap; the radio remains the
+  explicit control.
 - Home and Settings share `ScreenHeader`; their titles and every outside-text
   edge now line up (they differed by 20dp). Workspace cards: status dot on the
   title line, mono path, one trailing reorder handle (the chevron is removed),
@@ -42,6 +44,10 @@ state-contract change. Screenshots and before/after comparisons:
   (+25%, M3's NavigationBar height): 8dp above and below the unchanged 64dp
   `ShortNavigationBar`, so its 64dp item targets and content balance are kept;
   the system-bar inset sits below it.
+- The startup baseline profile was regenerated against the new UI; the
+  previous profile predated M3 Expressive. The merged release profile now
+  includes the new Material3/Home/Terminal chrome paths and no longer carries
+  the removed widgets.
 - The workspace reorder handle uses `onSurfaceVariant` (Midnight was 2.11:1
   with `outline`; now 6.83:1). The Keys/Input switch reads as tabs with one
   selected (`Role.Tab`), not as checkboxes.

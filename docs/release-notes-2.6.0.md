@@ -32,6 +32,11 @@ state-contract changes.
   Material3's small square button: 12dp at rest, 8dp pressed; a latched
   CTRL/ALT and the selected rail chip are pills.
 
+## Behavior changes
+
+- Host-profile tiles activate on a full-tile tap; the radio remains the
+  explicit control.
+
 ## Screenshots (before / after)
 
 ![Home · Dark](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/compare/home-dark.png?raw=true)
@@ -63,6 +68,8 @@ Full gallery: [Home / Settings / Terminal, light / dark / Midnight, dialogs, off
 - Daemon tarball SHA-256: `17706de49022047e1572562db65d479824cba65dc0d4be64d078b8bda983bfe1`.
 - JVM contrast tests cover status dots and secondary text/handles on the Dark,
   Light and Midnight page, card and chip surfaces.
+- Startup baseline profile regenerated against the new UI and merged into the
+  release (new Material3/Home/Terminal paths; removed widgets dropped).
 
 ## Install
 
