@@ -50,7 +50,9 @@ Full gallery: [Home / Settings / Terminal, light / dark / Midnight, dialogs, off
 - `tools/ci.sh` on a clean API 37 AVD: 24/24 smoke checks, live session
   unchanged.
 - Signed arm64-v8a and armeabi-v7a APKs, same certificate as v2.5.4, 23
-  bundled license notices. Asset sizes are listed on the release page.
+  bundled license notices. arm64-v8a is 3,454,476 bytes (v2.5.4: 3,412,884;
+  +41,592 / +1.22%); armeabi-v7a is 3,491,482 bytes.
+- Daemon tarball SHA-256: `17706de49022047e1572562db65d479824cba65dc0d4be64d078b8bda983bfe1`.
 - The Light status-dot change has a JVM contrast test for both schemes.
 
 ## Install
