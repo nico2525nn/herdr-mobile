@@ -28,24 +28,34 @@ state-contract change. Screenshots and before/after comparisons:
 - Home and Settings share `ScreenHeader`; their titles and every outside-text
   edge now line up (they differed by 20dp). Workspace cards: status dot on the
   title line, mono path, one trailing reorder handle (the chevron is removed),
-  tighter chips. A snapshot kept through a dead link is shown at reduced
-  emphasis. Empty and offline bodies sit under the title like each other.
+  tighter chips. A snapshot kept through a dead link stays at full contrast;
+  the header ("Reconnecting… Ns" or the connection problem) is the stale cue.
+  Empty and offline bodies sit under the title like each other.
 - Terminal: unselected rail chips have no surface; key caps are fills (no
   outline grid) with mono labels that shrink to fit instead of ellipsizing at
   large font scales; the CJK field matches the caps.
+- Corners follow Material3 1.5.0's small square button tokens: key caps, tab
+  chips (Home and rails) and the CJK field are 12dp at rest and 8dp pressed;
+  an armed CTRL/ALT and a selected rail chip are full pills. 12dp nests in the
+  20dp card and key tray.
+- The workspace reorder handle uses `onSurfaceVariant` (Midnight was 2.11:1
+  with `outline`; now 6.83:1). The Keys/Input switch reads as tabs with one
+  selected (`Role.Tab`), not as checkboxes.
 - Light status dots: working, idle and unknown are darkened from Catppuccin
   Latte so the 10–14 dp dot reaches WCAG's 3:1 non-text contrast on the light
   page, card and chip surfaces. `StatusDot` is the only consumer of these
-  tokens, so the change is dot-only; Dark values remain TUI-exact. A JVM
-  contrast test covers both schemes.
+  tokens, so the change is dot-only; Dark values remain TUI-exact. JVM
+  contrast tests cover the dots and `onSurfaceVariant` on the page, card and
+  chip of the Dark, Light and Midnight schemes.
 - Destructive confirms use the error role; the Terminal workspace-close dialog
   uses the same wording as Home's.
 - No new screens, settings, navigation destinations or strings. Existing
   terminal protocol, IME, scroll and gesture behaviour is unchanged; test code
-  is unchanged apart from the new contrast test.
+  is unchanged apart from the new contrast tests and a page-switch semantics
+  test.
 - Verified: `tools/check.sh` (JVM + native + JNI symbols + 72 daemon tests),
   `assembleDebugAndroidTest`, lint, the connected Home (5), Settings (3),
-  Terminal (19) and terminal-ghostty (7) suites, and `tools/ci.sh` on a clean
+  Terminal (20) and terminal-ghostty (7) suites, and `tools/ci.sh` on a clean
   API 37 AVD (24/24 smoke checks, live session unchanged). The signed arm64
   APK is 3,454,476 bytes (v2.5.4: 3,412,884; +41,592 / +1.22%);
   armeabi-v7a is 3,491,482 bytes.

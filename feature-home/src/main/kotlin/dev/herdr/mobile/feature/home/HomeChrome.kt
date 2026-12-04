@@ -261,7 +261,7 @@ internal fun HomeSkeleton(modifier: Modifier = Modifier) {
                             modifier = Modifier
                                 .width(72.dp)
                                 .height(32.dp)
-                                .clip(MaterialTheme.shapes.small)
+                                .clip(MaterialTheme.shapes.medium)
                                 .background(bone),
                         )
                     }

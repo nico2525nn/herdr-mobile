@@ -109,8 +109,8 @@ fun CjkInputPanel(
             // bright on every tap (the reported annoyance). Unfocused and
             // focused borders stay the same subdued outlineVariant; the cursor
             // + keyboard appearance already signal focus.
-            // Same language as the key caps beside it: a filled cap, no ring.
-            shape = MaterialTheme.shapes.small,
+            // Same language as the key caps beside it: a filled 12dp cap, no ring.
+            shape = MaterialTheme.shapes.medium,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = Color.Transparent,
                 unfocusedBorderColor = Color.Transparent,

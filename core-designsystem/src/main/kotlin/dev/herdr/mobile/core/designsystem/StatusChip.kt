@@ -48,11 +48,14 @@ import dev.herdr.mobile.core.model.AgentStatus
  * Used for workspace/tab/pane chips in Terminal and tab chips on Home. The `+`
  * slot is deliberately *not* a chip — it carries no state.
  *
- * Shape follows M3 Expressive: `small` (8dp) at rest, a full pill when selected,
- * and a slightly squarer press — all driven by the theme's motion scheme. The
- * pill radius is measured, so font scaling keeps it fully rounded. Visual height
- * starts at 32dp; callers widen the hit area with padding, so rail geometry
- * never shifts under selection.
+ * Shape follows the M3 Expressive small square button (Material3 1.5.0
+ * `ButtonSmallTokens`): `medium` (12dp) at rest, `small` (8dp) while pressed,
+ * and a full pill when selected — the same rest/press/selected language as the
+ * terminal key caps, driven by the theme's motion scheme. 12dp also nests
+ * inside the 20dp (`largeIncreased`) card and tray corners. The pill radius is
+ * measured, so font scaling keeps it fully rounded. Visual height starts at
+ * 32dp; callers widen the hit area with padding, so rail geometry never shifts
+ * under selection.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -97,9 +100,9 @@ fun StatusChip(
     val pill = with(LocalDensity.current) { if (heightPx > 0) (heightPx / 2f).toDp() else 16.dp }
     val corner by animateDpAsState(
         targetValue = when {
-            pressed -> 6.dp
+            pressed -> ChipPressedCorner
             selected -> pill
-            else -> 8.dp
+            else -> ChipRestCorner
         },
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "status-chip-shape",
@@ -191,6 +194,10 @@ fun StatusChip(
         }
     }
 }
+
+/** `shapes.medium` / `shapes.small` as Dp, so the corner can animate. */
+private val ChipRestCorner = 12.dp
+private val ChipPressedCorner = 8.dp
 
 /**
  * The Home variant: every tab is a peer, so there is no selected state at all.

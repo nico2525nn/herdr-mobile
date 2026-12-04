@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonShapes
@@ -194,12 +195,14 @@ private fun RepeatableKeyButton(
         onClick = {
             if (dualAction) onPress()
         },
-        // M3 Expressive: caps square off while pressed, and an armed
-        // modifier stays squared — its latch shows in shape as well as fill.
+        // M3 Expressive small square button (Material3 1.5.0 tokens): 12dp at
+        // rest, 8dp while pressed. An armed modifier morphs to the opposite
+        // shape, a full pill, as a checked square toggle does — the latch
+        // shows in shape as well as fill, matching a selected StatusChip.
         shapes = if (isArmed) {
-            ButtonShapes(MaterialTheme.shapes.extraSmall, MaterialTheme.shapes.extraSmall)
+            ButtonShapes(CircleShape, MaterialTheme.shapes.small)
         } else {
-            ButtonShapes(MaterialTheme.shapes.small, MaterialTheme.shapes.extraSmall)
+            ButtonShapes(MaterialTheme.shapes.medium, MaterialTheme.shapes.small)
         },
         modifier = modifier
             .heightIn(min = 40.dp)

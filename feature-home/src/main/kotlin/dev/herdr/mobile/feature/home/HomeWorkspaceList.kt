@@ -356,7 +356,9 @@ private fun WorkspaceCardHeader(
             Icon(
                 imageVector = Icons.Filled.DragHandle,
                 contentDescription = "Reorder ${workspace.label}",
-                tint = MaterialTheme.colorScheme.outline,
+                // onSurfaceVariant, not outline: the handle is a control and
+                // needs 3:1 (Midnight's outline is 2.1:1 on its card).
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .then(handleModifier)
                     .size(40.dp)
