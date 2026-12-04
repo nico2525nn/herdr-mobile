@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased — UI design refresh (M3 Expressive)
+## 2.6.0 — 2026-12-04
 
-UI/theme only: no protocol, scroll, IME, connection or state-contract change.
-Screenshots and before/after comparisons: `docs/ui-redesign.md`.
+UI/theme release. No terminal protocol, scroll, IME, connection or
+state-contract change. Screenshots and before/after comparisons:
+`docs/ui-redesign.md`.
 
 - Herdr palette. With Dynamic color off, the app now uses Catppuccin Mocha /
   Latte neutrals and a single lavender accent — the family the Herdr TUI status
@@ -32,15 +33,20 @@ Screenshots and before/after comparisons: `docs/ui-redesign.md`.
 - Terminal: unselected rail chips have no surface; key caps are fills (no
   outline grid) with mono labels that shrink to fit instead of ellipsizing at
   large font scales; the CJK field matches the caps.
+- Light status dots: working, idle and unknown are darkened from Catppuccin
+  Latte so the 10–14 dp dot reaches WCAG's 3:1 non-text contrast on the light
+  page, card and chip surfaces. `StatusDot` is the only consumer of these
+  tokens, so the change is dot-only; Dark values remain TUI-exact. A JVM
+  contrast test covers both schemes.
 - Destructive confirms use the error role; the Terminal workspace-close dialog
   uses the same wording as Home's.
+- No new screens, settings, navigation destinations or strings. Existing
+  terminal protocol, IME, scroll and gesture behaviour is unchanged; test code
+  is unchanged apart from the new contrast test.
 - Verified: `tools/check.sh` (JVM + native + JNI symbols + 72 daemon tests),
-  `assembleDebugAndroidTest`, the connected Home (5), Settings (3), ExtraKeys (7)
-  and TerminalUiBehaviour (12) suites without test changes, and `tools/ci.sh`
-  on the API 37 AVD (24/24 smoke checks, live session unchanged). A first
-  `ci.sh` run failed at "workspace card not found" because an attached
-  agent-device UI session held UiAutomation (`uiautomator dump` wrote nothing);
-  with it detached the same build passed.
+  `assembleDebugAndroidTest`, lint, the connected Home (5), Settings (3),
+  Terminal (19) and terminal-ghostty (7) suites, and `tools/ci.sh` on a clean
+  API 37 AVD (24/24 smoke checks, live session unchanged).
 
 ## 2.5.4 — 2026-12-02
 
