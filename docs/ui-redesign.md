@@ -93,6 +93,31 @@ and every status dot (3:1) on each fixed scheme's page, card and chip.
 
 ![ga-home-midnight](images/ui-redesign/compare/ga-home-midnight.png)
 
+### Bottom bar height
+
+The `ShortNavigationBar` measured 64dp (168px at 420dpi) above the 63px
+gesture inset and read as cramped. It is now 80dp (+25%, the M3
+`NavigationBar` container height). `ShortNavigationBarItem` top-anchors its
+icon and label, so a taller bar put all the extra height under the label
+(15px above, 68px below); instead the 64dp bar gets 8dp above and below
+(36px / 47px, the original balance). Items stay 206×64dp touch targets, labels
+stay visible, the inset is applied outside the bar, and the last Settings row
+still clears the bar.
+
+![nav-detail-dark](images/ui-redesign/compare/nav-detail-dark.png)
+
+![nav-home-dark](images/ui-redesign/compare/nav-home-dark.png)
+
+![nav-home-light](images/ui-redesign/compare/nav-home-light.png)
+
+![nav-home-midnight](images/ui-redesign/compare/nav-home-midnight.png)
+
+![nav-settings-dark](images/ui-redesign/compare/nav-settings-dark.png)
+
+![nav-settings-light](images/ui-redesign/compare/nav-settings-light.png)
+
+![nav-settings-midnight](images/ui-redesign/compare/nav-settings-midnight.png)
+
 ### Keys / Input switch
 
 The connected `ToggleButton`s were announced as checkboxes. They keep their
