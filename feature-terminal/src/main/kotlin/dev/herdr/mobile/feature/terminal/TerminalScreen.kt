@@ -41,6 +41,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdr.mobile.core.designsystem.CandleGlow
+import dev.herdr.mobile.core.designsystem.HerdrChromeTheme
+import dev.herdr.mobile.core.designsystem.HerdrTheme
 import dev.herdr.mobile.core.designsystem.LocalUiCopy
 import dev.herdr.mobile.core.designsystem.rememberElapsedSeconds
 import dev.herdr.mobile.core.designsystem.UiMessage
@@ -87,6 +89,50 @@ private val WorkspaceMenuTargetSaver: Saver<WorkspaceMenuTarget?, Any> = Saver(
 
 @Composable
 fun TerminalScreen(
+    viewModel: TerminalViewModel,
+    onNavigateHome: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // The whole screen — rails, link row, input panel, menus and dialogs —
+    // wears the terminal's own colours, so the grid and its chrome are one
+    // surface whatever the app theme is (see HerdrChromeTheme).
+    val scheme = remember(state.settings.terminalColorScheme) { state.terminalScheme() }
+    val background = Color(scheme.background.toArgb())
+    val foreground = Color(scheme.foreground.toArgb())
+    val appDark = HerdrTheme.dark
+    HerdrChromeTheme(background = background, foreground = foreground) {
+        TerminalSystemBars(chromeDark = HerdrTheme.dark, appDark = appDark)
+        TerminalScreenContent(
+            viewModel = viewModel,
+            onNavigateHome = onNavigateHome,
+            modifier = modifier.background(background),
+        )
+    }
+}
+
+/**
+ * Status/navigation bar icons follow the terminal's lightness while this
+ * screen is up (a light terminal under a dark app theme needs dark icons),
+ * and go back to the app's choice when it leaves.
+ */
+@Composable
+private fun TerminalSystemBars(chromeDark: Boolean, appDark: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view, chromeDark, appDark) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        controller?.isAppearanceLightStatusBars = !chromeDark
+        controller?.isAppearanceLightNavigationBars = !chromeDark
+        onDispose {
+            controller?.isAppearanceLightStatusBars = !appDark
+            controller?.isAppearanceLightNavigationBars = !appDark
+        }
+    }
+}
+
+@Composable
+private fun TerminalScreenContent(
     viewModel: TerminalViewModel,
     onNavigateHome: () -> Unit,
     modifier: Modifier = Modifier,
@@ -386,7 +432,7 @@ fun TerminalScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(TerminalLinkRowHeight)
-                        .background(Color.Black)
+                        .background(MaterialTheme.colorScheme.background)
                         .align(Alignment.TopCenter),
                 ) {
                     CandleGlow(

@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased — UI design refresh (M3 Expressive)
+
+UI/theme only: no protocol, scroll, IME, connection or state-contract change.
+Screenshots and before/after comparisons: `docs/ui-redesign.md`.
+
+- Herdr palette. With Dynamic color off, the app now uses Catppuccin Mocha /
+  Latte neutrals and a single lavender accent — the family the Herdr TUI status
+  colours already came from — instead of Material's baseline purple neutrals.
+  Light primary is #3F51C7 (5.4:1 on its surfaces). Midnight keeps a #000 page
+  but gives containers one near-black step (#0D0E13…#1D1E29) so cards, menus,
+  dialogs and segmented rows group by fill instead of per-component hairlines.
+- Terminal chrome follows the terminal theme. Rails, link row, input tray,
+  menus and dialogs on the Terminal screen take their surfaces from the
+  selected terminal scheme (`HerdrChromeTheme`), and the status/navigation bar
+  icons follow its lightness. A Light app around a dark terminal (or Dark
+  around Solarized Light) no longer shows two backgrounds. The link row's
+  hard-coded black strip and the scrollbar's hard-coded white are gone.
+- M3 Expressive: `MaterialExpressiveTheme` with the expressive motion scheme,
+  the 8-step shape scale, `ShortNavigationBar` (labels always shown, hairline
+  on the page colour), `SegmentedListItem` Settings groups (whole tile toggles
+  or opens; switches expose `Role.Switch`), `LoadingIndicator` for every busy
+  state, press-morphing `ButtonShapes` on buttons, icon buttons and key caps,
+  connected toggle buttons for the Keys/Input switch, emphasized type for the
+  selected rail chip.
+- Home and Settings share `ScreenHeader`; their titles and every outside-text
+  edge now line up (they differed by 20dp). Workspace cards: status dot on the
+  title line, mono path, one trailing reorder handle (the chevron is removed),
+  tighter chips. A snapshot kept through a dead link is shown at reduced
+  emphasis. Empty and offline bodies sit under the title like each other.
+- Terminal: unselected rail chips have no surface; key caps are fills (no
+  outline grid) with mono labels that shrink to fit instead of ellipsizing at
+  large font scales; the CJK field matches the caps.
+- Destructive confirms use the error role; the Terminal workspace-close dialog
+  uses the same wording as Home's.
+- Verified: `tools/check.sh` (JVM + native + JNI symbols + 72 daemon tests),
+  `assembleDebugAndroidTest`, the connected Home (5), Settings (3), ExtraKeys (7)
+  and TerminalUiBehaviour (12) suites without test changes, and `tools/ci.sh`
+  on the API 37 AVD (24/24 smoke checks, live session unchanged). A first
+  `ci.sh` run failed at "workspace card not found" because an attached
+  agent-device UI session held UiAutomation (`uiautomator dump` wrote nothing);
+  with it detached the same build passed.
+
 ## 2.5.4 — 2026-12-02
 
 - Build: AGP 9.5.1, Gradle 9.8.1, Kotlin 2.2.21, Compose BOM 2026.09.00 and

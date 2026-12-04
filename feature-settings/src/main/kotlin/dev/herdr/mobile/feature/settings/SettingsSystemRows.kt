@@ -1,98 +1,92 @@
 package dev.herdr.mobile.feature.settings
 
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.herdr.mobile.core.designsystem.SettingsRow
+import dev.herdr.mobile.core.designsystem.SettingsValue
 
 /**
- * System grant state (M7): the Done/Blocked toggles are meaningless when the OS
- * denies notifications — say so with a link to system settings instead of
- * silently dropping every alert. Re-checked on every resume (the user may have
- * just flipped the system switch and come back).
+ * A system grant, read now and re-read on every resume (the user may have just
+ * flipped it in system settings and come back).
  */
 @Composable
-internal fun NotificationGrantRow() {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    var granted by remember { mutableStateOf(true) }
-    fun refresh() {
-        granted = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
-    }
-    androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh()
+private fun rememberSystemGrant(read: (Context) -> Boolean): Boolean {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var granted by remember { mutableStateOf(read(context)) }
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) granted = read(context)
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    // Initial read (before any resume fires for this composition).
-    androidx.compose.runtime.LaunchedEffect(Unit) { refresh() }
-    if (!granted) {
-        SettingsRow(
-            headline = "System notifications off",
-            supporting = "Alerts are blocked by Android — tap to open system settings",
-            showDivider = true,
-            trailing = {
-                TextButton(onClick = {
-                    val intent = android.content.Intent().apply {
-                        action = android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
-                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    }
-                    context.startActivity(intent)
-                }) {
-                    Text("Open")
-                }
-            },
-        )
+    return granted
+}
+
+/**
+ * System grant state (M7): the Done/Blocked toggles are meaningless when the OS
+ * denies notifications — say so, with the tile opening system settings, instead
+ * of silently dropping every alert.
+ */
+@Composable
+internal fun NotificationGrantRow() {
+    val context = LocalContext.current
+    val granted = rememberSystemGrant {
+        NotificationManagerCompat.from(it).areNotificationsEnabled()
     }
+    if (granted) return
+    SettingsRow(
+        headline = "System notifications off",
+        supporting = "Alerts are blocked by Android — tap to open system settings",
+        onClick = {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+            )
+        },
+        trailing = { SettingsValue("Open") },
+    )
 }
 
 /**
  * Doze guidance (B2): Android suspends SSE/SSH network in Doze unless the user
  * exempts the app — there is no FCM fallback (self-hosted daemon), so without
- * this overnight alerts silently stop. States the current exemption with a
- * one-tap system dialog. Re-checked on resume like the grant row.
+ * this overnight alerts silently stop. The tile opens the one-tap system dialog.
  */
 @Composable
 internal fun BatteryExemptionRow() {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    var exempt by remember { mutableStateOf(true) }
-    fun refresh() {
-        val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-        exempt = pm.isIgnoringBatteryOptimizations(context.packageName)
+    val context = LocalContext.current
+    val exempt = rememberSystemGrant {
+        (it.getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .isIgnoringBatteryOptimizations(it.packageName)
     }
-    androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh()
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-    androidx.compose.runtime.LaunchedEffect(Unit) { refresh() }
-    if (!exempt) {
-        SettingsRow(
-            headline = "Battery optimization on",
-            supporting = "Doze pauses monitoring overnight — tap to exempt",
-            showDivider = true,
-            trailing = {
-                TextButton(onClick = {
-                    runCatching {
-                        val intent = android.content.Intent().apply {
-                            action = android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
-                            data = android.net.Uri.parse("package:${context.packageName}")
-                        }
-                        context.startActivity(intent)
-                    }
-                }) {
-                    Text("Exempt")
-                }
-            },
-        )
-    }
+    if (exempt) return
+    SettingsRow(
+        headline = "Battery optimization on",
+        supporting = "Doze pauses monitoring overnight — tap to exempt",
+        onClick = {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                        .setData(Uri.parse("package:${context.packageName}")),
+                )
+            }
+        },
+        trailing = { SettingsValue("Exempt") },
+    )
 }

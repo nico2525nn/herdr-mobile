@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,9 +34,9 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.herdr.mobile.core.designsystem.HerdrTheme
+import androidx.compose.ui.unit.sp
+import dev.herdr.mobile.core.designsystem.HerdrMonoLabel
 import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -79,12 +79,12 @@ fun ExtraKeysPanel(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         TerminalKeyEncoder.DEFAULT_LAYOUT.forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 row.forEach { key ->
                     val isArmed = key.modifier != null && key.modifier in armed
@@ -194,7 +194,13 @@ private fun RepeatableKeyButton(
         onClick = {
             if (dualAction) onPress()
         },
-        shape = RoundedCornerShape(12.dp),
+        // M3 Expressive: caps square off while pressed, and an armed
+        // modifier stays squared — its latch shows in shape as well as fill.
+        shapes = if (isArmed) {
+            ButtonShapes(MaterialTheme.shapes.extraSmall, MaterialTheme.shapes.extraSmall)
+        } else {
+            ButtonShapes(MaterialTheme.shapes.small, MaterialTheme.shapes.extraSmall)
+        },
         modifier = modifier
             .heightIn(min = 40.dp)
             .then(
@@ -282,13 +288,9 @@ private fun RepeatableKeyButton(
                 }
             },
         contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
-        // The hairline is only for the pure-black AMOLED scheme, where a
-        // tonal fill disappears. Standard themes use the plain filled button.
-        border = if (isArmed || !HerdrTheme.amoled) {
-            null
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        },
+        // Key caps are fills, never outlines: the chrome scheme gives every
+        // terminal (pure black included) a cap colour one step off the
+        // background, so the hairline grid Midnight needed is gone.
         colors = if (isArmed) {
             ButtonDefaults.filledTonalButtonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -296,7 +298,8 @@ private fun RepeatableKeyButton(
             )
         } else {
             ButtonDefaults.filledTonalButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             )
         },
         interactionSource = interactions,
@@ -309,9 +312,9 @@ private fun RepeatableKeyButton(
             // alternate); screen readers still get the full description.
             Text(
                 text = "${key.label}↓",
-                style = MaterialTheme.typography.labelMedium,
+                style = HerdrMonoLabel,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                autoSize = KeyCapAutoSize,
                 modifier = Modifier.semantics {
                     contentDescription = "${key.label}, flick down for ${key.flickDownLabel}"
                 },
@@ -319,10 +322,22 @@ private fun RepeatableKeyButton(
         } else {
             Text(
                 text = key.label,
-                style = MaterialTheme.typography.labelMedium,
+                style = HerdrMonoLabel,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                autoSize = KeyCapAutoSize,
             )
         }
     }
 }
+
+/**
+ * Key caps shrink to fit instead of ellipsizing. At 150% system font "HOME",
+ * "CTRL" and "SHIFT" used to render as "HO…"/"CT…"/"SH…"; a cap that cannot
+ * name its key is worse than a slightly smaller label. The ceiling is the
+ * scaled style size, so normal font scales are unchanged.
+ */
+private val KeyCapAutoSize = TextAutoSize.StepBased(
+    minFontSize = 9.sp,
+    maxFontSize = HerdrMonoLabel.fontSize,
+    stepSize = 0.5.sp,
+)

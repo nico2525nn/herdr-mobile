@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,6 +24,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.herdr.mobile.core.designsystem.ExpressiveStatusGlyph
 import dev.herdr.mobile.core.model.ConnectionState
 import kotlinx.coroutines.delay
 
@@ -66,7 +66,6 @@ fun ConnectionBadge(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = 3.dp,
             shadowElevation = 2.dp,
         ) {
             Row(
@@ -76,10 +75,10 @@ fun ConnectionBadge(
             ) {
                 val busy = connection != ConnectionState.FAILED
                 if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 2.dp,
+                    // The same busy glyph as the link row and the Home header.
+                    ExpressiveStatusGlyph(
                         color = MaterialTheme.colorScheme.primary,
+                        size = 16.dp,
                     )
                 } else {
                     Text(text = "!", style = MaterialTheme.typography.labelMedium)

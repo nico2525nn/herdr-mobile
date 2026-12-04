@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,11 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.herdr.mobile.core.designsystem.ExpressiveStatusGlyph
+import dev.herdr.mobile.core.designsystem.HerdrMonoSmall
 import dev.herdr.mobile.core.designsystem.LinkTone
 import dev.herdr.mobile.core.designsystem.UiMessage
 import dev.herdr.mobile.core.model.ConnectionState
@@ -90,13 +91,14 @@ internal fun TerminalLinkRow(
         if (status.tone == LinkTone.BUSY) {
             ExpressiveStatusGlyph(
                 color = MaterialTheme.colorScheme.primary,
-                size = 12.dp,
+                size = 16.dp,
             )
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(8.dp))
         }
         Text(
             text = status.text,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            // Link state is terminal-owned text: same mono face as the grid.
+            style = HerdrMonoSmall,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -174,10 +176,7 @@ private fun MonoLine(text: String) {
         Text(
             text = text,
             modifier = Modifier.padding(start = 16.dp, top = 16.dp),
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-            ),
+            style = HerdrMonoSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -189,6 +188,7 @@ private fun MonoLine(text: String) {
  * Attach failure is the only state allowed to replace terminal content.
  * Left-aligned and narrow; cause in one clause; actions side by side.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TerminalFailure(
     title: String,
@@ -216,9 +216,9 @@ private fun TerminalFailure(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onRetry != null) {
-                    Button(onClick = onRetry) {
+                    Button(onClick = onRetry, shapes = ButtonDefaults.shapes()) {
                         Text("Retry")
                     }
                 }

@@ -32,6 +32,7 @@ dependencies {
     api(project(":core-designsystem"))
     api(project(":core-network"))
     implementation(project(":terminal-ghostty"))
+    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(platform(libs.compose.bom))
