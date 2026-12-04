@@ -12,27 +12,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdr.mobile.core.model.InputPanelPage
 import dev.herdr.mobile.core.model.SwipeBehavior
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BottomInputPanel(
     viewModel: TerminalViewModel,
@@ -83,49 +83,49 @@ internal fun BottomInputPanel(
         val page = pages.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
         onPageChange(page)
     }
+    // A quiet tray in the terminal's own colour (see HerdrChromeTheme), not an
+    // elevated, tinted card: the keys carry the shape, the tray only groups.
     Surface(
-        tonalElevation = 3.dp,
-        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.largeIncreased,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
             if (pages.size > 1 && settings.swipeBehavior != SwipeBehavior.PAGE) {
                 // With swipe disabled there is no other page switch. Keep the
                 // control scoped to that case so the normal PAGE flow stays
                 // swipe-only and the panel keeps its uncluttered height.
+                // M3 Expressive connected toggle buttons: one checked segment,
+                // shape and fill say which page is showing.
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        ButtonGroupDefaults.ConnectedSpaceBetween,
+                        Alignment.End,
+                    ),
                 ) {
-                    pages.forEach { page ->
-                        val selected = pagerState.currentPage == pages.indexOf(page)
-                        TextButton(
-                            onClick = {
-                                pagerScope.launch {
-                                    pagerState.animateScrollToPage(pages.indexOf(page))
-                                }
+                    pages.forEachIndexed { index, page ->
+                        ToggleButton(
+                            checked = pagerState.currentPage == index,
+                            onCheckedChange = {
+                                pagerScope.launch { pagerState.animateScrollToPage(index) }
                             },
-                            modifier = Modifier.semantics {
-                                // Colour alone does not convey the active page
-                                // to TalkBack; expose the selection state.
-                                this.selected = selected
+                            shapes = when (index) {
+                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                pages.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                             },
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            ),
                         ) {
                             Text(
                                 text = when (page) {
                                     InputPanelPage.EXTRA_KEYS -> "Keys"
                                     InputPanelPage.CJK_INPUT -> "Input"
                                 },
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     }

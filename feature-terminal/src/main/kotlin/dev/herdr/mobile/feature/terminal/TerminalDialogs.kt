@@ -1,5 +1,8 @@
 package dev.herdr.mobile.feature.terminal
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -17,7 +20,7 @@ internal fun RenameDialog(
     onConfirm: (String) -> Unit,
 ) {
     var label by remember(initial) { mutableStateOf(initial) }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -42,18 +45,25 @@ internal fun RenameDialog(
     )
 }
 
+/** Same question and wording as Home's confirm: one action, one dialog. */
 @Composable
 internal fun WorkspaceCloseDialog(
     label: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Close workspace") },
-        text = { Text("Close \"$label\" and all of its tabs?") },
+        title = { Text("Close workspace?") },
+        text = { Text("\"$label\" and all its tabs will be closed. Running agents stop.") },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Close") }
+            // Destructive: the only place the error role appears in a dialog.
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            ) { Text("Close") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

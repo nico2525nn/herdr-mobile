@@ -24,9 +24,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -238,28 +237,20 @@ private fun AppNav(
             clientState.connection == ConnectionState.RECONNECTING -> LinkTone.BUSY
         else -> LinkTone.NONE
     }
-    val amoled = HerdrTheme.amoled
-    // Midnight maps secondaryContainer (the active indicator) to black.
-    // A translucent primary wash keeps the pill visible without a grey band;
-    // the filled icon + label still carry the selection.
-    val navItemColors = if (amoled) {
-        NavigationBarItemDefaults.colors(
-            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-        )
-    } else {
-        NavigationBarItemDefaults.colors()
-    }
-
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
             if (showBar) {
+                // Short bar on the page colour with one hairline: the bar is a
+                // shelf, not a second tinted band under the content. Both
+                // destinations always show their label, so the bar no longer
+                // changes shape when the selection moves.
                 Column {
-                    if (amoled) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                    NavigationBar {
-                        NavigationBarItem(
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    ShortNavigationBar(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ) {
+                        ShortNavigationBarItem(
                             selected = homeSelected,
                             onClick = {
                                 nav.navigate(HomeRoute) {
@@ -278,10 +269,8 @@ private fun AppNav(
                                 )
                             },
                             label = { Text("Home") },
-                            alwaysShowLabel = false,
-                            colors = navItemColors,
                         )
-                        NavigationBarItem(
+                        ShortNavigationBarItem(
                             selected = settingsSelected,
                             onClick = {
                                 nav.navigate(SettingsRoute) {
@@ -300,8 +289,6 @@ private fun AppNav(
                                 )
                             },
                             label = { Text("Settings") },
-                            alwaysShowLabel = false,
-                            colors = navItemColors,
                         )
                     }
                 }

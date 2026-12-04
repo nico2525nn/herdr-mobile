@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
@@ -83,7 +84,11 @@ fun CjkInputPanel(
                 }
             },
         ) {
-            Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace")
+            Icon(
+                Icons.AutoMirrored.Filled.Backspace,
+                contentDescription = "Backspace",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         OutlinedTextField(
             value = text,
@@ -104,9 +109,15 @@ fun CjkInputPanel(
             // bright on every tap (the reported annoyance). Unfocused and
             // focused borders stay the same subdued outlineVariant; the cursor
             // + keyboard appearance already signal focus.
+            // Same language as the key caps beside it: a filled cap, no ring.
+            shape = MaterialTheme.shapes.small,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
             trailingIcon = {
                 if (text.isNotEmpty()) {

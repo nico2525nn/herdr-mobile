@@ -41,8 +41,11 @@ internal fun RemoteScrollbar(
     val minThumb = 24.dp
     val semanticsOffset = (dragOffset ?: scroll.offsetFromBottom)
         .coerceIn(0L, scroll.maxOffsetFromBottom)
-    val trackColor = Color.White.copy(alpha = 0.08f)
-    val thumbColor = Color.White.copy(alpha = 0.38f)
+    // Terminal foreground, not white: a light terminal theme made the white
+    // thumb invisible.
+    val ink = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val trackColor = ink.copy(alpha = 0.08f)
+    val thumbColor = ink.copy(alpha = 0.38f)
 
     Canvas(
         modifier = modifier
