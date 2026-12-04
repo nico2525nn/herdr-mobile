@@ -67,8 +67,8 @@ state-contract change. Screenshots and before/after comparisons:
   `assembleDebugAndroidTest`, lint, the connected Home (5), Settings (3),
   Terminal (20) and terminal-ghostty (7) suites, and `tools/ci.sh` on a clean
   API 37 AVD (24/24 smoke checks, live session unchanged). The signed arm64
-  APK is 3,454,476 bytes (v2.5.4: 3,412,884; +41,592 / +1.22%);
-  armeabi-v7a is 3,491,482 bytes.
+  APK is 3,455,152 bytes (v2.5.4: 3,412,884; +42,268 / +1.24%);
+  armeabi-v7a is 3,492,158 bytes.
 
 ## 2.5.4 — 2026-12-02
 
