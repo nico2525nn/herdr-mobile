@@ -15,6 +15,21 @@ produced by the Herdr TUI backend, so it is not shown on device.
 - Subtraction: no new screens, settings or features; removed the chevron,
   dividers, hairline grids and per-theme special cases.
 
+## Light status dots
+
+Catppuccin Latte's yellow, green and overlay0 are below WCAG's 3:1 non-text
+minimum when used as a 10–14 dp dot on the light page, card and chip. The
+Light `working`, `idle` and `unknown` tokens are darkened; `StatusDot` is their
+only consumer, so the change is dot-only and the Dark values stay TUI-exact.
+
+| status | TUI Latte | dot on light | contrast (page) |
+|---|---|---:|---:|
+| working | `#DF8E1D` | `#B26A00` | 2.29 → 3.71 |
+| idle | `#40A02B` | `#2F7D1F` | 2.93 → 4.52 |
+| unknown | `#9CA0B0` | `#6E7285` | 2.28 → 4.17 |
+
+`HerdrColorsContrastTest` checks both schemes on the page, card and chip.
+
 ## Before / after
 
 ### home-dark
