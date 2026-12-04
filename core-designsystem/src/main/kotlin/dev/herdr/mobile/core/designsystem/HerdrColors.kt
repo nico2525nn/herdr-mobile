@@ -9,10 +9,13 @@ import dev.herdr.mobile.core.model.AgentStatus
 /**
  * Semantic Herdr state colours, the only custom token family outside Material.
  *
- * Values are the Herdr TUI palette verbatim (`src/app/state.rs`, Catppuccin Mocha default
- * and Catppuccin Latte for light): `status_color` maps working→yellow, blocked→red,
- * done→teal, idle→green, unknown→overlay0. Everything else defers to
- * `MaterialTheme.colorScheme`.
+ * Dark values are the Herdr TUI palette verbatim (`src/app/state.rs`, Catppuccin
+ * Mocha): working→yellow, blocked→red, done→teal, idle→green, unknown→overlay0.
+ * The Light `working`, `idle` and `unknown` values are darkened from Catppuccin
+ * Latte so the 10–14 dp dot reaches WCAG's 3:1 non-text contrast on the light
+ * page, card and chip surfaces; the other Light values already pass. These
+ * tokens are consumed by `StatusDot`, so the adjustment is dot-only. Everything
+ * else defers to `MaterialTheme.colorScheme`.
  */
 @Immutable
 data class HerdrColors(
@@ -48,11 +51,14 @@ internal val HerdrColorsDark = HerdrColors(
 
 internal val HerdrColorsLight = HerdrColors(
     blocked = Color(0xFFD20F39),
-    working = Color(0xFFDF8E1D),
+    // Darkened from Latte #DF8E1D: 2.29:1 on the page, below the 3:1 minimum.
+    working = Color(0xFFB26A00),
     done = Color(0xFF179299),
-    idle = Color(0xFF40A02B),
+    // Darkened from Latte #40A02B: 2.93:1 on the page and 2.75:1 on a chip.
+    idle = Color(0xFF2F7D1F),
     failed = Color(0xFFC4433E),
-    unknown = Color(0xFF9CA0B0),
+    // Darkened from Latte overlay0 #9CA0B0: 2.28:1 on the page.
+    unknown = Color(0xFF6E7285),
 )
 
 /**
