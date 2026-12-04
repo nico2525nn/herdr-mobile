@@ -30,7 +30,77 @@ only consumer, so the change is dot-only and the Dark values stay TUI-exact.
 
 `HerdrColorsContrastTest` checks both schemes on the page, card and chip.
 
-## Before / after
+## GA fixes (after v2.6.0-pre1)
+
+Base `0671569` (v2.6.0-pre1). Same device and private session as above;
+`before/ga-*` is the pre1 build, `after/ga-*` the GA build, `compare/ga-*`
+side by side.
+
+### Corners
+
+Material3 1.5.0 `ButtonSmallTokens` specify a small *square* button as
+`medium` (12dp) at rest and `small` (8dp) pressed, and a checked square toggle
+morphs to the opposite (round) shape. Key caps, Home/rail tab chips and the
+CJK field now follow that: 12dp at rest, 8dp pressed. An armed CTRL/ALT and a
+selected rail chip are full pills, so "latched/selected = pill" is one rule
+across the screen. 12dp also nests in the 20dp (`largeIncreased`) card and key
+tray (20dp − 8dp padding). Cards, trays, Settings tiles and the 8-step scale
+are unchanged.
+
+| element | pre1 rest / pressed / on | GA rest / pressed / on |
+|---|---|---|
+| key cap | 8 / 4 / 4 (armed) | 12 / 8 / pill (armed) |
+| tab chip | 8 / 6 / pill (selected) | 12 / 8 / pill (selected) |
+| CJK field | 8 | 12 |
+
+![ga-detail-keys](images/ui-redesign/compare/ga-detail-keys.png)
+
+![ga-detail-home-chips](images/ui-redesign/compare/ga-detail-home-chips.png)
+
+![ga-terminal-keys-dark](images/ui-redesign/compare/ga-terminal-keys-dark.png)
+
+![ga-terminal-keys-midnight](images/ui-redesign/compare/ga-terminal-keys-midnight.png)
+
+![ga-terminal-ctrl-dark](images/ui-redesign/compare/ga-terminal-ctrl-dark.png)
+
+![ga-terminal-cjk-midnight](images/ui-redesign/compare/ga-terminal-cjk-midnight.png)
+
+![ga-home-dark](images/ui-redesign/compare/ga-home-dark.png)
+
+![ga-home-light](images/ui-redesign/compare/ga-home-light.png)
+
+### Reconnecting Home keeps full contrast
+
+pre1 dimmed the whole kept list to 55% while the link was down, which put
+Light dots at 1.9–2.8:1 and Dark `unknown` at 1.9:1. The dim is removed; the
+header line ("Reconnecting… Ns" with its loading glyph, or the connection
+problem) and the candle light are the stale cue. Measured on the GA
+screenshots: Light working 3.48:1 and idle 4.24:1 on the chip (pre1 1.92 /
+2.07).
+
+![ga-home-reconnecting-light](images/ui-redesign/compare/ga-home-reconnecting-light.png)
+
+![ga-home-reconnecting-dark](images/ui-redesign/compare/ga-home-reconnecting-dark.png)
+
+### Drag handle
+
+The reorder handle uses `onSurfaceVariant` instead of `outline` (Midnight
+`#45475A` on `#0D0E13` was 2.11:1). Now Midnight 6.83:1, Dark 7.37:1, Light
+5.99:1 on the card. `HerdrSchemeContrastTest` checks `onSurfaceVariant` (4.5:1)
+and every status dot (3:1) on each fixed scheme's page, card and chip.
+
+![ga-detail-handle-midnight](images/ui-redesign/compare/ga-detail-handle-midnight.png)
+
+![ga-home-midnight](images/ui-redesign/compare/ga-home-midnight.png)
+
+### Keys / Input switch
+
+The connected `ToggleButton`s were announced as checkboxes. They keep their
+look and input handling, but expose `Role.Tab` with `selected` inside a
+selectable group ("Keys, tab, selected"). Covered by
+`TerminalUiBehaviourTest.explicitPageSwitchIsAnnouncedAsSelectedTabs`.
+
+## Before / after (v2.5.4 → v2.6.0)
 
 ### home-dark
 
@@ -100,13 +170,13 @@ Light アプリ × 黒ターミナルの「淡い枠に黒い塊」を解消。
 
 ### terminal-cjk
 
-CJK 欄をキーと同じ塗りの「幅広キー」に。
+CJK 欄をキーと同じ塗りの「幅広キー」に（GA で角丸 12dp）。
 
 ![terminal-cjk](images/ui-redesign/compare/terminal-cjk.png)
 
 ### terminal-blocked-ctrl
 
-ラッチ中の CTRL は塗り＋角を詰めた形でも状態を示す。
+ラッチ中の CTRL は塗り＋形でも状態を示す（GA では pill。上の GA fixes 参照）。
 
 ![terminal-blocked-ctrl](images/ui-redesign/compare/terminal-blocked-ctrl.png)
 
@@ -124,7 +194,7 @@ working/done のドットと Emphasized の選択ラベル。
 
 ### home-reconnecting
 
-保持中スナップショットは強調を下げ「最新ではない」ことを示す。LoadingIndicator。
+LoadingIndicator。pre1 では保持中スナップショットを 55% に減光していたが、GA でコントラスト不足のため廃止（上の GA fixes 参照）。
 
 ![home-reconnecting](images/ui-redesign/compare/home-reconnecting.png)
 

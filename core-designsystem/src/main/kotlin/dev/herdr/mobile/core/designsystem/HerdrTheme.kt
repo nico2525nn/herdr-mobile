@@ -35,7 +35,7 @@ private val LocalHerdrColors = staticCompositionLocalOf { HerdrColorsDark }
  */
 
 // Mocha: crust 11111B · mantle 181825 · base 1E1E2E · surface0 313244 · surface1 45475A
-private val HerdrDarkScheme = darkColorScheme(
+internal val HerdrDarkScheme = darkColorScheme(
     primary = Color(0xFFB4BEFE),
     onPrimary = Color(0xFF11111B),
     primaryContainer = Color(0xFF363A5C),
@@ -76,7 +76,7 @@ private val HerdrDarkScheme = darkColorScheme(
 
 // Latte: base EFF1F5 · mantle E6E9EF · crust DCE0E8 · text 4C4F69. Cards sit
 // lighter than the page so the list reads as paper, not as grey wells.
-private val HerdrLightScheme = lightColorScheme(
+internal val HerdrLightScheme = lightColorScheme(
     primary = Color(0xFF3F51C7),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFDCE0FF),
@@ -122,7 +122,7 @@ private val HerdrLightScheme = lightColorScheme(
  * hairline: M3 Expressive groups by fill and spacing, and a black tile on a
  * black page cannot be grouped at all. Material's elevation tint stays off.
  */
-private val HerdrMidnightScheme = darkColorScheme(
+internal val HerdrMidnightScheme = darkColorScheme(
     primary = Color(0xFFB4BEFE),
     onPrimary = Color(0xFF11111B),
     primaryContainer = Color(0xFF242845),

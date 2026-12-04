@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdr.mobile.core.model.InputPanelPage
@@ -102,31 +110,44 @@ internal fun BottomInputPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 8.dp)
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(
                         ButtonGroupDefaults.ConnectedSpaceBetween,
                         Alignment.End,
                     ),
                 ) {
                     pages.forEachIndexed { index, page ->
+                        val selected = pagerState.currentPage == index
+                        val label = when (page) {
+                            InputPanelPage.EXTRA_KEYS -> "Keys"
+                            InputPanelPage.CJK_INPUT -> "Input"
+                        }
+                        val select: () -> Unit = {
+                            pagerScope.launch { pagerState.animateScrollToPage(index) }
+                        }
                         ToggleButton(
-                            checked = pagerState.currentPage == index,
-                            onCheckedChange = {
-                                pagerScope.launch { pagerState.animateScrollToPage(index) }
-                            },
+                            checked = selected,
+                            onCheckedChange = { select() },
                             shapes = when (index) {
                                 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                                 pages.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                             },
+                            // ToggleButton reports a Checkbox ("checked"), but this
+                            // picks a page: replace its semantics with a selected
+                            // tab. Pointer and key input are untouched.
+                            modifier = Modifier.clearAndSetSemantics {
+                                role = Role.Tab
+                                this.selected = selected
+                                text = AnnotatedString(label)
+                                onClick {
+                                    select()
+                                    true
+                                }
+                            },
                         ) {
-                            Text(
-                                text = when (page) {
-                                    InputPanelPage.EXTRA_KEYS -> "Keys"
-                                    InputPanelPage.CJK_INPUT -> "Input"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                            )
+                            Text(text = label, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }

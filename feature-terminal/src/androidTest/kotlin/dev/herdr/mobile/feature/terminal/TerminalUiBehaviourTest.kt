@@ -14,6 +14,8 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -179,6 +181,43 @@ class TerminalUiBehaviourTest {
         }
         compose.onNodeWithText("Input").performClick()
         compose.onNodeWithText("Type, convert, then send").assertIsDisplayed()
+    }
+
+    @Test
+    fun explicitPageSwitchIsAnnouncedAsSelectedTabs() {
+        // The connected ToggleButton defaults to a Checkbox ("checked"); a page
+        // switch must read as tabs with one selected, never as a checkbox.
+        val session = FakeHerdrSession(state().snapshot)
+        val settings = MutableStateFlow(
+            AppSettings(
+                swipeBehavior = SwipeBehavior.NONE,
+                extraKeysEnabled = true,
+                cjkInputEnabled = true,
+            ),
+        )
+        val vm = TerminalViewModel(session, null, null, null, settings)
+        compose.setContent {
+            HerdrMobileTheme(themeMode = ThemeMode.DARK) {
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                BottomInputPanel(
+                    viewModel = vm,
+                    state = state,
+                    onSendBytes = {},
+                    onSendText = {},
+                    onExtraKey = {},
+                    onPageChange = {},
+                    cjkFocus = FocusRequester(),
+                )
+            }
+        }
+        val isTab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        val notCheckable = SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState)
+        compose.onNodeWithText("Keys").assert(isTab).assert(notCheckable).assertIsSelected()
+        compose.onNodeWithText("Input").assert(isTab).assert(notCheckable).assertIsNotSelected()
+        compose.onNodeWithText("Input").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Input").assertIsSelected()
+        compose.onNodeWithText("Keys").assertIsNotSelected()
     }
     // ---- pane rail -----------------------------------------------------
 
