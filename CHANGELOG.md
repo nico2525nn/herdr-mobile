@@ -38,6 +38,10 @@ state-contract change. Screenshots and before/after comparisons:
   chips (Home and rails) and the CJK field are 12dp at rest and 8dp pressed;
   an armed CTRL/ALT and a selected rail chip are full pills. 12dp nests in the
   20dp card and key tray.
+- The Home/Settings bottom bar is 80dp instead of the short bar's 64dp
+  (+25%, M3's NavigationBar height): 8dp above and below the unchanged 64dp
+  `ShortNavigationBar`, so its 64dp item targets and content balance are kept;
+  the system-bar inset sits below it.
 - The workspace reorder handle uses `onSurfaceVariant` (Midnight was 2.11:1
   with `outline`; now 6.83:1). The Keys/Input switch reads as tabs with one
   selected (`Role.Tab`), not as checkboxes.

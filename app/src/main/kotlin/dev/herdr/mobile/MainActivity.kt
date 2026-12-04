@@ -10,12 +10,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -25,6 +28,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarDefaults
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -192,6 +196,9 @@ private fun SystemBarAppearance() {
     }
 }
 
+/** Above and below the 64dp short bar: 64 + 2 × 8 = 80dp (+25%), insets excluded. */
+private val BottomBarExtraPadding = 8.dp
+
 @Composable
 private fun AppNav(
     container: AppContainer,
@@ -245,10 +252,21 @@ private fun AppNav(
                 // shelf, not a second tinted band under the content. Both
                 // destinations always show their label, so the bar no longer
                 // changes shape when the selection moves.
-                Column {
+                // The default 64dp short bar read as cramped: the shelf is 80dp
+                // (+25%, M3's NavigationBar height). The items top-anchor their
+                // content, so the extra 16dp is split above and below the bar
+                // rather than stretching it; the 64dp item targets are kept.
+                // The system-bar inset is applied around all of it.
+                Column(
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.background)
+                        .windowInsetsPadding(ShortNavigationBarDefaults.windowInsets),
+                ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     ShortNavigationBar(
                         containerColor = MaterialTheme.colorScheme.background,
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        modifier = Modifier.padding(vertical = BottomBarExtraPadding),
                     ) {
                         ShortNavigationBarItem(
                             selected = homeSelected,

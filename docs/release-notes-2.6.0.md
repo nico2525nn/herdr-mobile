@@ -27,6 +27,7 @@ state-contract changes.
   palette. A reconnecting Home keeps its list at full contrast (the header
   says it is reconnecting), the reorder handle meets contrast on Midnight, and
   the Keys/Input switch is announced as tabs.
+- **A roomier bottom bar.** Home/Settings navigation is 80dp tall (was 64dp).
 - **Softer, consistent corners.** Key caps, tab chips and the CJK field follow
   Material3's small square button: 12dp at rest, 8dp pressed; a latched
   CTRL/ALT and the selected rail chip are pills.
