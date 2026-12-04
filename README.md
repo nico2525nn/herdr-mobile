@@ -8,11 +8,35 @@ coding agents, tmux sessions and tabs — from a phone.
 Herdr on Linux is the single source of truth. This app never reimplements session state:
 it shows state, opens a terminal stream only on demand, and sends input back.
 
+**Latest release:** [v2.6.0](https://github.com/nico2525nn/herdr-mobile/releases/tag/v2.6.0) —
+UI redesign with Material3 Expressive and the Herdr palette.
+
 ## Screenshots
 
 | Home | Terminal | Settings |
 |:---:|:---:|:---:|
-| <img src="docs/images/home.png" width="280" alt="Workspace overview with tabs and agent status"> | <img src="docs/images/terminal.png" width="280" alt="Terminal attached to a remote Herdr pane"> | <img src="docs/images/settings.png" width="280" alt="Appearance and connection settings"> |
+| <img src="docs/images/ui-redesign/after/ga-home-dark.png" width="280" alt="Home: workspace cards with tabs and agent status"> | <img src="docs/images/ui-redesign/after/ga-terminal-keys-dark.png" width="280" alt="Terminal with extra keys and CJK input page"> | <img src="docs/images/ui-redesign/after/nav-settings-dark.png" width="280" alt="Appearance, connection and terminal settings"> |
+
+Light, Dark and Midnight are supported; Dynamic color can be enabled in
+Settings. With Dynamic color off, the app keeps a single lavender accent
+outside the terminal, and the Terminal chrome follows the selected terminal
+scheme.
+
+## Highlights
+
+- **Semantic first.** Workspaces, tabs, panes and agent status come from
+  `/v1/snapshot` and `/v1/events`; a terminal stream opens only for the visible
+  pane.
+- **M3 Expressive.** Material3 1.5.0 with the expressive motion scheme, the
+  8-step shape scale, segmented Settings groups, an 80dp bottom bar and
+  press-morphing controls.
+- **Herdr palette.** Catppuccin Mocha/Latte neutrals and one lavender accent,
+  with the status dots and terminal chrome kept in the same family.
+- **Accessible.** Light status dots meet WCAG 3:1 on the app surfaces, the
+  reconnecting list stays at full contrast, profile tiles are fully tappable,
+  and the Keys/Input switch is announced as tabs.
+- **One signed APK per ABI.** Releases carry arm64-v8a and armeabi-v7a APKs,
+  the daemon tarball, its SHA-256 and `install.sh`.
 
 ## Modules
 
@@ -20,16 +44,24 @@ it shows state, opens a terminal stream only on demand, and sends input back.
 app/                 shell: nav, DI, DataStore+Keystore settings, notifications relay
 core-model/          shared model + wire DTOs + SnapshotReducer (+tests)
 core-network/        OkHttp REST/WS, HerdrClient reconnect + seq-gap policy
-core-designsystem/   M3 theme, HerdrColors status tokens, StatusDot/Chip, Settings rows
+core-designsystem/   M3 Expressive theme, Herdr palette, status tokens, shared chrome
 feature-home/        semantic overview: workspace cards, peer tab chips
 feature-terminal/    rails + terminal surface + extra-keys/CJK bottom panel
-feature-settings/    M3 grouped-list settings (appearance/connection/terminal/notifications)
+feature-settings/    segmented settings (appearance/connection/terminal/notifications)
 terminal-ghostty/    libghostty-vt 1.0.2 JNI, Android view/session, key + scroll handling
 connection-ssh/      JSch tunnel provider (key auth, host-key verification, port forward)
 connection-direct/   tailnet/LAN direct provider
 notifications/       channels + semantic filters + deep-link intents
-daemon/              Rust bridge: Herdr socket → /v1 HTTP+WS (see daemon/README.md)
+baselineprofile/     macrobenchmark generator for the committed startup profile
+testing/             shared test fakes (test-only)
+daemon/              Rust bridge: Herdr socket -> /v1 HTTP+WS (see daemon/README.md)
 ```
+
+## Toolchain
+
+AGP 9.5.1 (built-in Kotlin), Gradle 9.8.1, Kotlin 2.2.21, Compose BOM
+2026.09.00, Material3 1.5.0. Compile/target SDK 37, min SDK 26, JDK 21 for the
+build.
 
 ## Daemon
 
@@ -52,48 +84,55 @@ The installer downloads the matching GitHub release binary (or builds from the
 tag when no prebuilt asset exists), installs it under `~/.local/bin`, and enables
 a user systemd unit on `127.0.0.1:8765`. Options: `HERDR_MOBILE_VERSION`,
 `HERDR_MOBILE_PREFIX`, `HERDR_MOBILE_NO_SERVICE=1`, `HERDR_MOBILE_TOKEN`.
-SSH tunneling remains the recommended phone → daemon path.
+SSH tunneling remains the recommended phone -> daemon path.
 
 ## App development (emulator)
 
-Prerequisites: Android SDK, KVM, an API 36+ AVD. From the project root:
+Prerequisites: Android SDK 37, JDK 21, KVM, and an API 37 AVD.
 
 ```bash
-./gradlew installDebug
+./gradlew :app:assembleDebug --offline
+adb reverse tcp:8766 tcp:8765   # debug Direct URL
+
+./gradlew test --offline        # JVM tests
+tools/check.sh                  # JVM + native + JNI + Rust tests
+SERIAL=emulator-5554 tools/ci.sh # isolated device smoke; private Herdr session
 ```
 
 The daemon runs on the host. Debug builds default Direct to
-`http://127.0.0.1:8766`; run `adb reverse tcp:8766 tcp:8765` so the emulator
-reaches the host daemon. Release Direct defaults to `127.0.0.1:8765` as well;
-10.0.2.2 is no longer treated as a loopback exemption.
-Release builds use the SSH tunnel (loopback forward); the daemon speaks plain
-HTTP by design and there is no TLS terminator yet, so Direct-over-https is
-not currently available.
+`http://127.0.0.1:8766`; the `adb reverse` above lets the emulator reach the
+host daemon. Release Direct defaults to `127.0.0.1:8765`. Release builds use
+the SSH tunnel by default (loopback forward); the daemon speaks plain HTTP by
+design and there is no TLS terminator yet, so Direct-over-https is not
+currently available.
 
-```bash
-adb devices
-./gradlew :app:assembleDebug
-./gradlew testDebugUnitTest :core-model:test   # JVM tests
-```
+`tools/ci.sh` creates a throwaway `herdr-ci` session and daemon, refuses to
+touch the live session, and verifies that the live workspace/focus signature
+did not change. Use it instead of pointing `tools/smoke.sh` at the default
+daemon.
 
 ## Release APK
 
 ```bash
 export HERDR_RELEASE_KEYSTORE_PASSWORD=$(cat ~/.config/herdr-mobile/keystore.password)
+VERSION=2.6.0
 mkdir -p build/release
 
 # Default arm64 artifact; copy it before the next build overwrites the output.
 ./gradlew :app:assembleRelease -PrequireSigning --offline
 cp app/build/outputs/apk/release/app-release.apk \
-  build/release/herdr-mobile-arm64-v8a.apk
+  build/release/herdr-mobile-$VERSION-arm64-v8a.apk
 
 # 32-bit device artifact.
 ./gradlew :app:assembleRelease -PrequireSigning -Pabi=armeabi-v7a --offline
 cp app/build/outputs/apk/release/app-release.apk \
-  build/release/herdr-mobile-armeabi-v7a.apk
+  build/release/herdr-mobile-$VERSION-armeabi-v7a.apk
 
-~/Android/Sdk/build-tools/36.0.0/apksigner verify --print-certs \
-  build/release/herdr-mobile-arm64-v8a.apk
+APKSIGNER=$(ls -d ~/Android/Sdk/build-tools/* | sort -V | tail -1)/apksigner
+"$APKSIGNER" verify --print-certs \
+  build/release/herdr-mobile-$VERSION-arm64-v8a.apk
+
+bash tools/package-daemon.sh build/release/herdr-mobile-daemon-linux-x86_64.tar.gz
 ```
 
 `-PrequireSigning` fails the build instead of silently producing an unsigned
@@ -124,5 +163,8 @@ Full checklist (tag before build, checksum, installer, `gh release create`):
 
 ## Status
 
-MVP per `plan.md` §25, except on-device verification (IME, Doze, Tailscale/SSH over real
-networks, OEM behaviour), which needs physical hardware.
+v2.6.0 is the current stable release. It is a UI/theme release: Material3 1.5.0,
+AGP 9.5.1's built-in Kotlin, the Herdr palette and M3 Expressive. The terminal
+protocol, IME, scroll and connection behavior are unchanged from v2.5.x. See
+[CHANGELOG.md](CHANGELOG.md) and [docs/ui-redesign.md](docs/ui-redesign.md) for
+the design record.
