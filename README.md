@@ -166,5 +166,5 @@ Full checklist (tag before build, checksum, installer, `gh release create`):
 v2.6.0 is the current stable release. It is a UI/theme release: Material3 1.5.0,
 AGP 9.5.1's built-in Kotlin, the Herdr palette and M3 Expressive. The terminal
 protocol, IME, scroll and connection behavior are unchanged from v2.5.x. See
-[CHANGELOG.md](CHANGELOG.md) and [docs/ui-redesign.md](docs/ui-redesign.md) for
-the design record.
+[CHANGELOG.md](CHANGELOG.md). The English-UI design screenshots are in
+[docs/images/ui-redesign/after](docs/images/ui-redesign/after).

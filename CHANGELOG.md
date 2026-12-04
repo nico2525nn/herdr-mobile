@@ -3,8 +3,8 @@
 ## 2.6.0 — 2026-12-04
 
 UI/theme release. No terminal protocol, scroll, IME, connection or
-state-contract change. Screenshots and before/after comparisons:
-`docs/ui-redesign.md`.
+state-contract change. English-UI screenshots:
+`docs/images/ui-redesign/after`.
 
 - Herdr palette. With Dynamic color off, the app now uses Catppuccin Mocha /
   Latte neutrals and a single lavender accent — the family the Herdr TUI status
