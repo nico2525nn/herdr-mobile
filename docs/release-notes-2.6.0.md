@@ -37,23 +37,23 @@ state-contract changes.
 - Host-profile tiles activate on a full-tile tap; the radio remains the
   explicit control.
 
-## Screenshots (before / after)
+## Screenshots
 
-![Home · Dark](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/compare/home-dark.png?raw=true)
+![Home · Dark](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/after/ga-home-dark.png?raw=true)
 
-![Settings · Dark](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/compare/settings-dark.png?raw=true)
+![Settings · Dark](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/after/nav-settings-dark.png?raw=true)
 
-![Terminal · Dark](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/compare/terminal-dark.png?raw=true)
+![Terminal · Dark](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/after/ga-terminal-keys-dark.png?raw=true)
 
-![Home · Light](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/compare/home-light.png?raw=true)
+![Home · Light](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/after/ga-home-light.png?raw=true)
 
-![Terminal · Light app × dark terminal](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/compare/terminal-light.png?raw=true)
+![Terminal · Midnight](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/after/ga-terminal-keys-midnight.png?raw=true)
 
-![Home · Midnight](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/compare/home-midnight.png?raw=true)
+![Home · Midnight](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/after/ga-home-midnight.png?raw=true)
 
-![Key caps and CTRL latch · pre1 → GA](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/compare/ga-detail-keys.png?raw=true)
+![Key caps and CTRL latch](https://github.com/nico2525nn/herdr-mobile/blob/v2.6.0/docs/images/ui-redesign/after/ga-terminal-ctrl-dark.png?raw=true)
 
-Full gallery: [Home / Settings / Terminal, light / dark / Midnight, dialogs, offline and large text](https://github.com/nico2525nn/herdr-mobile/tree/v2.6.0/docs/images/ui-redesign/compare).
+Full gallery: [Home / Settings / Terminal, light / dark / Midnight, dialogs, offline and large text](https://github.com/nico2525nn/herdr-mobile/tree/v2.6.0/docs/images/ui-redesign/after).
 
 ## Verification
 
