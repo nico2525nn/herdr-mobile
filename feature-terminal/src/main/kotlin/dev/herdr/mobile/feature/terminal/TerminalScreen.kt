@@ -169,6 +169,11 @@ private fun TerminalScreenContent(
     LaunchedEffect(state.target == null) {
         if (state.target == null) paneSwitch.cancel()
     }
+    // Opening the screen: the first pane fades in once it has painted, the
+    // same way a switched-to pane arrives, instead of popping in mid-zoom.
+    LaunchedEffect(Unit) {
+        if (state.backend == null) paneSwitch.begin(frame = null, direction = 0)
+    }
     // The "Opening …" line waits out a normal attach. Failures, a link that
     // is not up, and "no pane" still show at once.
     // Keyed remember, not an effect: the gap must be known in the very

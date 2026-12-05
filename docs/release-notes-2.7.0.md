@@ -12,6 +12,10 @@ or state-contract change.
   new one attaches; the new pane slides in from the side of its chip as soon
   as it has painted. The "Opening …" line no longer flashes on every switch
   (it appears only after 600ms).
+- **Home -> Terminal container transform.** The tapped tab chip flies from
+  its card into the terminal's tab rail and becomes the selection pill;
+  Home recedes and the terminal fades in, its first pane once painted. Back
+  reverses the depth, and the bottom bar slides away.
 - **Workspace switch** slides the whole tab row with the terminal.
 - Chip labels cross-fade their colour with the pill.
 - The leaving frame is recorded as a `Picture` (no full-screen bitmap copy on

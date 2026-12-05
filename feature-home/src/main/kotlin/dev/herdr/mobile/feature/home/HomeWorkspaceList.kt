@@ -38,6 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -48,9 +51,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.dp
 import dev.herdr.mobile.core.designsystem.HerdrMonoSmall
 import dev.herdr.mobile.core.designsystem.HerdrPageGutter
+import dev.herdr.mobile.core.designsystem.ChipFlightKeys
+import dev.herdr.mobile.core.designsystem.ChipFlightSource
+import dev.herdr.mobile.core.designsystem.LocalChipFlights
 import dev.herdr.mobile.core.designsystem.PeerTabChip
 import dev.herdr.mobile.core.designsystem.StatusDot
 import dev.herdr.mobile.core.designsystem.contentDescription
@@ -223,6 +230,33 @@ internal fun WorkspaceCard(
     reorderable: Boolean = true,
 ) {
     val shape = MaterialTheme.shapes.largeIncreased
+    // Opening a tab hands its chip to the terminal's tab rail, which flies it
+    // into the selection pill (ChipFlights). A card tap flies the tab it opens.
+    val flights = LocalChipFlights.current
+    val chipBounds = remember(workspace.id) { mutableMapOf<String, Rect>() }
+    val chipFill = MaterialTheme.colorScheme.surfaceContainerHigh
+    val chipContent = MaterialTheme.colorScheme.onSurfaceVariant
+    fun launchFlight(tab: Tab?) {
+        val bounds = tab?.let { chipBounds[it.id] } ?: return
+        val harness = tab.harnessNames.joinToString(",").takeIf { it.isNotEmpty() }
+        flights?.launch(
+            ChipFlightSource(
+                key = ChipFlightKeys.tab(tab.id),
+                bounds = bounds,
+                label = if (harness != null) "${tab.displayLabel} · $harness" else tab.displayLabel,
+                status = tab.status,
+                fill = chipFill,
+                content = chipContent,
+                launchedAtMs = 0L,
+            ),
+        )
+    }
+    val openWorkspace = {
+        launchFlight(
+            workspace.tabs.firstOrNull { it.id == workspace.activeTabId } ?: workspace.tabs.firstOrNull(),
+        )
+        onOpenWorkspace()
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -236,13 +270,13 @@ internal fun WorkspaceCard(
                 .clip(shape)
                 .clickable(
                     onClickLabel = "Open ${workspace.label} in terminal",
-                    onClick = onOpenWorkspace,
+                    onClick = openWorkspace,
                 )
                 .padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 16.dp),
         ) {
             WorkspaceCardHeader(
                 workspace = workspace,
-                onOpenWorkspace = onOpenWorkspace,
+                onOpenWorkspace = openWorkspace,
                 onWorkspaceLongPress = onWorkspaceLongPress,
                 handleModifier = handleModifier,
                 reorderable = reorderable,
@@ -260,10 +294,28 @@ internal fun WorkspaceCard(
                             label = tab.displayLabel,
                             subtitle = tab.harnessNames.joinToString(",").takeIf { it.isNotEmpty() },
                             status = tab.status,
-                            onClick = { onOpenTab(tab) },
-                            modifier = Modifier.onGloballyPositioned {
-                                chipOrigin = it.positionInWindow()
+                            onClick = {
+                                launchFlight(tab)
+                                onOpenTab(tab)
                             },
+                            modifier = Modifier
+                                .onGloballyPositioned {
+                                    chipOrigin = it.positionInWindow()
+                                    // Unclipped rect, and only when the chip is
+                                    // fully on screen: a clipped rect flew as a
+                                    // squashed copy (or a bare blob at 0px).
+                                    val full = Rect(chipOrigin, it.size.toSize())
+                                    val visible = it.boundsInWindow()
+                                    if (visible.width >= full.width - 1f && visible.height >= full.height - 1f) {
+                                        chipBounds[tab.id] = full
+                                    } else {
+                                        chipBounds.remove(tab.id)
+                                    }
+                                }
+                                // The flying copy replaces it until it lands.
+                                .graphicsLayer {
+                                    alpha = if (flights?.isFlying(ChipFlightKeys.tab(tab.id)) == true) 0f else 1f
+                                },
                             onLongClick = { press -> onTabLongPress(tab, chipOrigin + press) },
                         )
                     }

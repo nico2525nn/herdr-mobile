@@ -10,6 +10,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +40,7 @@ import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +60,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import dev.herdr.mobile.core.designsystem.CandleGlow
+import dev.herdr.mobile.core.designsystem.ChipFlightOverlay
+import dev.herdr.mobile.core.designsystem.ChipFlights
+import dev.herdr.mobile.core.designsystem.LocalChipFlights
 import dev.herdr.mobile.core.designsystem.HerdrMobileTheme
 import dev.herdr.mobile.core.designsystem.HerdrTheme
 import dev.herdr.mobile.core.designsystem.LinkTone
@@ -199,6 +210,13 @@ private fun SystemBarAppearance() {
 /** Above and below the 64dp short bar: 64 + 2 × 8 = 80dp (+25%), insets excluded. */
 private val BottomBarExtraPadding = 8.dp
 
+/** Home's depth on the Z axis while Terminal is on top: it grows as it leaves. */
+private const val HomeDepth = 1.06f
+
+/** Terminal's depth on the way back to Home: it sinks as it leaves. */
+private const val TerminalDepth = 0.94f
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppNav(
     container: AppContainer,
@@ -244,10 +262,28 @@ private fun AppNav(
             clientState.connection == ConnectionState.RECONNECTING -> LinkTone.BUSY
         else -> LinkTone.NONE
     }
+    val motion = MaterialTheme.motionScheme
+    // Hands the tapped Home chip's bounds to the Terminal tab rail, which
+    // flies it into the selection pill (ChipFlightOverlay).
+    val chipFlights = remember { ChipFlights() }
+    // Back before a chip landed: drop the copy so Home's chip shows again.
+    LaunchedEffect(homeSelected) {
+        if (homeSelected) chipFlights.abort()
+    }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
-            if (showBar) {
+            // The bar slides away with Home instead of vanishing on the first
+            // frame of a Terminal open.
+            AnimatedVisibility(
+                visible = showBar,
+                // Offset and alpha only: a height animation changed Home's
+                // content padding, and so re-measured the list, every frame.
+                enter = slideInVertically(motion.defaultSpatialSpec()) { it } +
+                    fadeIn(motion.defaultEffectsSpec()),
+                exit = slideOutVertically(motion.defaultSpatialSpec()) { it } +
+                    fadeOut(motion.fastEffectsSpec()),
+            ) {
                 // Short bar on the page colour with one hairline: the bar is a
                 // shelf, not a second tinted band under the content. Both
                 // destinations always show their label, so the bar no longer
@@ -327,59 +363,106 @@ private fun AppNav(
             // navigate-then-snap-back-to-Home bug. Cold start works identically:
             // onCreate sets the value before first composition, the effect fires
             // once and navigates.
-            NavHost(
-                navController = nav,
-                startDestination = HomeRoute,
-            ) {
-                composable<HomeRoute> {
-                    val vm: HomeViewModel = viewModel(
-                        factory = HomeViewModel.Factory(container.client),
-                    )
-                    HomeScreen(
-                        viewModel = vm,
-                        onOpenWorkspace = { workspaceId, tabId ->
-                            nav.navigate(TerminalRoute(workspaceId, tabId))
-                        },
-                        onOpenTab = { workspaceId, tabId ->
-                            nav.navigate(TerminalRoute(workspaceId, tabId))
-                        },
-                        modifier = Modifier.padding(padding),
-                    )
-                }
-                composable<SettingsRoute> {
-                    val vm: SettingsViewModel = viewModel(
-                        factory = SettingsViewModel.Factory(container.settingsRepository),
-                    )
-                    SettingsScreen(viewModel = vm, modifier = Modifier.padding(padding))
-                }
-                composable<TerminalRoute> { entry ->
-                    val route = entry.toRoute<TerminalRoute>()
-                    // Key the ViewModel on the target so switching panes gets a fresh attachment.
-                    val key = "${route.workspaceId}/${route.tabId}/${route.paneId}"
-                    val vm: TerminalViewModel = viewModel(
-                        key = key,
-                        factory = remember(route.workspaceId, route.tabId, route.paneId) {
-                            TerminalViewModel.Factory(
-                                container.client,
-                                route.workspaceId,
-                                route.tabId,
-                                route.paneId,
-                                container.settingsRepository.settings,
-                                container::persistFontSize,
-                            )
-                        },
-                    )
-                    TerminalScreen(
-                        viewModel = vm,
-                        onNavigateHome = {
-                            nav.navigate(HomeRoute) {
-                                popUpTo(HomeRoute) { inclusive = true }
-                                launchSingleTop = true
-                            }
-                        },
-                    )
+            // Home -> Terminal: Home recedes toward the viewer and fades while
+            // the tapped chip flies into the tab rail; the terminal fades in
+            // unscaled so the chip's landing spot holds still. Back reverses
+            // the depth. Home <-> Settings are peers: a quick fade through.
+            // All on the expressive motion scheme's springs.
+            val spatial = motion.defaultSpatialSpec<Float>()
+            val effects = motion.defaultEffectsSpec<Float>()
+            val fast = motion.fastEffectsSpec<Float>()
+            CompositionLocalProvider(LocalChipFlights provides chipFlights) {
+                NavHost(
+                    navController = nav,
+                    startDestination = HomeRoute,
+                    enterTransition = {
+                        val fromTerminal = initialState.destination.hasRoute(TerminalRoute::class)
+                        val toTerminal = targetState.destination.hasRoute(TerminalRoute::class)
+                        // Terminal -> Terminal (a notification while one is
+                        // open) is a plain fade, not a trip through Home.
+                        if (fromTerminal && !toTerminal) {
+                            fadeIn(effects) + scaleIn(spatial, initialScale = HomeDepth)
+                        } else {
+                            fadeIn(effects)
+                        }
+                    },
+                    exitTransition = {
+                        val fromTerminal = initialState.destination.hasRoute(TerminalRoute::class)
+                        val toTerminal = targetState.destination.hasRoute(TerminalRoute::class)
+                        when {
+                            fromTerminal && toTerminal -> fadeOut(fast)
+                            toTerminal -> fadeOut(fast) + scaleOut(spatial, targetScale = HomeDepth)
+                            fromTerminal -> fadeOut(fast) + scaleOut(spatial, targetScale = TerminalDepth)
+                            else -> fadeOut(fast)
+                        }
+                    },
+                    popEnterTransition = {
+                        if (initialState.destination.hasRoute(TerminalRoute::class)) {
+                            fadeIn(effects) + scaleIn(spatial, initialScale = HomeDepth)
+                        } else {
+                            fadeIn(effects)
+                        }
+                    },
+                    popExitTransition = {
+                        if (initialState.destination.hasRoute(TerminalRoute::class)) {
+                            fadeOut(fast) + scaleOut(spatial, targetScale = TerminalDepth)
+                        } else {
+                            fadeOut(fast)
+                        }
+                    },
+                ) {
+                    composable<HomeRoute> {
+                        val vm: HomeViewModel = viewModel(
+                            factory = HomeViewModel.Factory(container.client),
+                        )
+                        HomeScreen(
+                            viewModel = vm,
+                            onOpenWorkspace = { workspaceId, tabId ->
+                                nav.navigate(TerminalRoute(workspaceId, tabId))
+                            },
+                            onOpenTab = { workspaceId, tabId ->
+                                nav.navigate(TerminalRoute(workspaceId, tabId))
+                            },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                    composable<SettingsRoute> {
+                        val vm: SettingsViewModel = viewModel(
+                            factory = SettingsViewModel.Factory(container.settingsRepository),
+                        )
+                        SettingsScreen(viewModel = vm, modifier = Modifier.padding(padding))
+                    }
+                    composable<TerminalRoute> { entry ->
+                        val route = entry.toRoute<TerminalRoute>()
+                        // Key the ViewModel on the target so switching panes gets a fresh attachment.
+                        val key = "${route.workspaceId}/${route.tabId}/${route.paneId}"
+                        val vm: TerminalViewModel = viewModel(
+                            key = key,
+                            factory = remember(route.workspaceId, route.tabId, route.paneId) {
+                                TerminalViewModel.Factory(
+                                    container.client,
+                                    route.workspaceId,
+                                    route.tabId,
+                                    route.paneId,
+                                    container.settingsRepository.settings,
+                                    container::persistFontSize,
+                                )
+                            },
+                        )
+                        TerminalScreen(
+                            viewModel = vm,
+                            onNavigateHome = {
+                                nav.navigate(HomeRoute) {
+                                    popUpTo(HomeRoute) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
                 }
             }
+            // Above the NavHost: the screens' fades must not touch the copy.
+            ChipFlightOverlay(chipFlights)
         }
     }
 }
