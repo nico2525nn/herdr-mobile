@@ -33,6 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -158,6 +162,35 @@ private fun TerminalScreenContent(
     // A frame belongs to exactly one target and backend. A tab/pane switch or
     // a backend replacement must never show the previous pane's screen.
     LaunchedEffect(state.target, state.backend) { frozenStore.onOwnerChanged() }
+    // Pane switches animate on a shared axis: the leaving frame slides out as
+    // the arriving pane slides in once it has painted.
+    val paneSwitch = rememberTerminalSwitch<android.graphics.Picture>()
+    val latestState = androidx.compose.runtime.rememberUpdatedState(state)
+    LaunchedEffect(state.target == null) {
+        if (state.target == null) paneSwitch.cancel()
+    }
+    // The "Opening …" line waits out a normal attach. Failures, a link that
+    // is not up, and "no pane" still show at once.
+    // Keyed remember, not an effect: the gap must be known in the very
+    // composition that loses the backend, or that frame still flashes.
+    val attachGap = state.backend == null
+    var gapExpired by remember(attachGap, state.target) { mutableStateOf(!attachGap) }
+    LaunchedEffect(attachGap, state.target) {
+        if (attachGap) {
+            kotlinx.coroutines.delay(PLACEHOLDER_DELAY_MS)
+            gapExpired = true
+        }
+    }
+    // A failure explains itself at once: the leaving frame must not sit over
+    // the error until the hold times out.
+    LaunchedEffect(state.statusMessage, state.error) {
+        if (state.statusMessage != null || state.error != null) paneSwitch.release()
+    }
+    val placeholderDue = gapExpired ||
+        state.target == null ||
+        state.connection != ConnectionState.CONNECTED ||
+        state.statusMessage != null ||
+        state.error != null
     // Manual keyboard summon (CJK panel button). Counter, not boolean: two
     // consecutive requests must both fire. Nothing else shows the IME — no
     // tap, no swipe, no focus change (Termux behavior). Page swipes never
@@ -360,7 +393,12 @@ private fun TerminalScreenContent(
                 .clipToBounds(),
         ) {
             val backend = state.backend
-            if (backend == null) {
+            if (backend == null && !placeholderDue) {
+                // A pane switch or reattach is in its short attach gap: the
+                // leaving frame (or plain terminal background) covers it. A
+                // placeholder here flashed "Opening …" for a frame or two on
+                // every tab switch.
+            } else if (backend == null) {
                 val permanent = (state.statusMessage as? UiMessage.AttachFailed)
                     ?.detail
                     ?.contains("not found", ignoreCase = true) == true
@@ -398,8 +436,46 @@ private fun TerminalScreenContent(
                     inputTick = viewModel.inputTick,
                     cjkFocus = cjkFocus,
                     cjkFieldFocused = cjkFieldFocused,
+                    onPainted = paneSwitch::onIncomingPainted,
+                    onLeaving = { ownerTarget, capture ->
+                        val to = latestState.value.target
+                        // Same pane (reattach, background release, error
+                        // body) or leaving the screen: no switch to animate.
+                        if (ownerTarget != null && to != null && ownerTarget != to) {
+                            paneSwitch.begin(
+                                frame = capture(),
+                                direction = switchDirection(
+                                    latestState.value.snapshot,
+                                    ownerTarget,
+                                    to,
+                                ),
+                            )
+                        }
+                    },
+                    modifier = Modifier.graphicsLayer {
+                        alpha = paneSwitch.incomingAlpha
+                        translationX = paneSwitch.incomingShift * PaneSwitchSlide.toPx()
+                    },
                 )
             }
+            // Always composed; the frame is read in the draw phase. It is set
+            // while the old view is being disposed, after this frame's
+            // composition: a composed-on-demand overlay arrived a frame late
+            // and the terminal flashed empty on every switch. Drawn at
+            // recorded size from the top, so a keyboard that opened meanwhile
+            // crops the frame instead of squashing it.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = paneSwitch.outgoingAlpha
+                        translationX = paneSwitch.outgoingShift * PaneSwitchSlide.toPx()
+                    }
+                    .drawBehind {
+                        val frame = paneSwitch.outgoing ?: return@drawBehind
+                        drawIntoCanvas { it.nativeCanvas.drawPicture(frame) }
+                    },
+            )
             // The frozen full frame is fitted into the area below the 32dp
             // status strip. Both the top and the bottom row stay visible; the
             // live view and its PTY are never resized.
@@ -512,3 +588,6 @@ private fun TerminalScreenContent(
         )
     }
 }
+
+/** How long a normal attach may run before the "Opening …" line appears. */
+private const val PLACEHOLDER_DELAY_MS = 600L

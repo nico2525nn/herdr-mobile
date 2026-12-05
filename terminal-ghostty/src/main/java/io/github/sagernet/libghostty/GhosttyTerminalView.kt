@@ -981,6 +981,28 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Records the current frame (cursor shown) as a [android.graphics.Picture]
+     * for a transition overlay. Unlike [captureFrameWithCursor] nothing is
+     * rasterised or copied: the picture references the grid bitmap, which
+     * stops changing once the session is detached, so it costs a few draw
+     * ops instead of a full-screen allocation and blit on the tap frame.
+     * Only valid while this view's grid bitmap is not rendered into again.
+     */
+    public fun captureFramePicture(): android.graphics.Picture? {
+        if (width <= 0 || height <= 0) return null
+        val wasBlinkOn = blinkPhaseOn
+        blinkPhaseOn = true
+        return try {
+            android.graphics.Picture().also { picture ->
+                draw(picture.beginRecording(width, height))
+                picture.endRecording()
+            }
+        } finally {
+            blinkPhaseOn = wasBlinkOn
+        }
+    }
+
     internal fun setBlinkPhaseForTest(on: Boolean) {
         blinkPhaseOn = on
     }

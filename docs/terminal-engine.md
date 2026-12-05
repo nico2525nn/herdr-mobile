@@ -72,6 +72,23 @@ In `AUTO`, alternate-screen wheel handling follows DEC mode **1007**
 does not get cursor keys from a scroll gesture. Core backend attaches request
 `history=2000` and report the server's `historyRows` in `ready`.
 
+### Pane-switch latency and transition
+
+Measured 2026-12-05 (API 37 emulator, private TUI daemon on the host, 63-col
+grid): `openTarget` → `ConnectionTerminalBackend` published (`Attached`)
+**220–320ms**, first byte frame +6–40ms, engine draw on the next vsync. The
+TUI attach (`herdr terminal session control`) dominates; the old session is
+released ~230ms after the new one attaches.
+
+`PaneSessionController` clears the backend on a pane switch before the new
+attach, so the old view is disposed on the tap frame. `TerminalScreen`
+records its last frame (`GhosttyTerminalView.captureFramePicture()`, a
+`Picture` over the grid bitmap, which stops changing once the session is
+detached) and draws it as a sliding, dimming overlay; the new surface stays at
+alpha 0 until `TerminalSurface.onPainted` (first bytes fed + one frame). The
+overlay is read in the draw phase: composing it on demand arrived one frame
+late, and the terminal flashed empty on every switch.
+
 ## Input
 
 - Hardware/IME keys: the engine's key encoder (`ghostty_key_encoder_*`), synced
