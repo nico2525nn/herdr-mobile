@@ -2,6 +2,13 @@
 
 One signed APK per ABI. Never build or attach a universal APK.
 
+Versions are integers only: tags are `vX.Y.Z` and `versionName` is `X.Y.Z`,
+never `vX.Y.Z-preN`. Update tools that read the release tag as a version do
+not parse a suffix. A pre-release is a normal integer version (the next patch,
+e.g. `v2.7.1`) published with `--prerelease` and its own `versionCode`; when it
+holds up, the GA is the next integer version (or the same tag promoted with
+`gh release edit --prerelease=false --latest`).
+
 1. **Bump and document.** Set `versionCode`/`versionName` in
    `app/build.gradle.kts`; move the `CHANGELOG.md` entry to the release
    version/date; update the release notes.
