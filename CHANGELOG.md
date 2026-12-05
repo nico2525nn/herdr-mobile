@@ -1,11 +1,12 @@
 # Changelog
 
-## 2.7.0 — pre-release 2, 2026-12-05
+## 2.7.0 — 2026-12-05
 
 Motion release. No terminal protocol, scroll, IME, connection or
-state-contract change.
+state-contract change. Pre-releases: v2.7.0-pre1 (rail pill, pane switch),
+v2.7.0-pre2 (Home -> Terminal).
 
-- pre2: Home -> Terminal is a container transform. The tapped tab chip (a
+- Home -> Terminal is a container transform. The tapped tab chip (a
   card tap flies the tab it opens) is handed to the terminal's tab rail and a
   copy flies from the card into the rail, its corner opening into the
   selection pill; the landing chip and rail pill stay empty until it lands.
@@ -19,7 +20,13 @@ state-contract change.
   API 37 emulator (interleaved runs: ~150–190ms → ~320–360ms). The one-chip
   overlay (`ChipFlights`) keeps it at ~180–200ms; steady-state tab switching
   is unchanged either way.
-
+- The startup baseline profile was regenerated on the GA source (it now
+  covers `ChipFlights` and the new Home/navigation paths).
+- Verified: `tools/check.sh`, lint (existing warnings only), connected Home 5
+  / Settings 3 / Terminal 20 / terminal-ghostty 7 (0 failures), `tools/ci.sh`
+  23/23 with the live session unchanged, and the signed R8 x86_64 release
+  driven through the chip flight, tab, pane and workspace switches on a
+  throwaway API 37 AVD.
 - One sliding selection pill per rail. Workspace, tab and pane rails draw a
   single pill behind the chips (`RailIndicator`) instead of a fill per chip.
   It is anchored to the selected chip's live slot, so scrolling moves it in

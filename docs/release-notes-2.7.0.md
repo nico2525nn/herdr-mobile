@@ -20,10 +20,11 @@ or state-contract change.
 - Chip labels cross-fade their colour with the pill.
 - The leaving frame is recorded as a `Picture` (no full-screen bitmap copy on
   the tap frame).
+- Startup baseline profile regenerated on this source.
 
 Verification: `tools/check.sh`, lint, connected Home 5 / Settings 3 /
 Terminal 20 / terminal-ghostty 7 (0 failures), `tools/ci.sh` 23/23 with the
-live session unchanged.
+live session unchanged; signed R8 release exercised on an API 37 emulator.
 
 Assets: `arm64-v8a` APK, `armeabi-v7a` APK, Linux x86_64 daemon tarball and
 SHA-256, `install.sh`.
