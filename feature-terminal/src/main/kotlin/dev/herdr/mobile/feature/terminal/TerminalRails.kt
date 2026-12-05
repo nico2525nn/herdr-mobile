@@ -41,10 +41,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.herdr.mobile.core.designsystem.ChipFlightKeys
+import dev.herdr.mobile.core.designsystem.LocalChipFlights
 import dev.herdr.mobile.core.designsystem.StatusChip
 import dev.herdr.mobile.core.designsystem.railIndicator
 import dev.herdr.mobile.core.designsystem.rememberRailIndicator
@@ -300,6 +307,10 @@ private fun TabChips(
     onCloseMenu: (TabMenuTarget) -> Unit,
     resetKey: Long,
 ) {
+    val flights = LocalChipFlights.current
+    val flying = flights?.anyInbound == true
+    val pillFill = MaterialTheme.colorScheme.secondaryContainer
+    val pillContent = MaterialTheme.colorScheme.onSecondaryContainer
     val reorder = rememberReorderState(
         items = workspace.tabs,
         key = { it.id },
@@ -326,7 +337,8 @@ private fun TabChips(
             .railIndicator(
                 indicator = indicator,
                 listState = reorder.listState,
-                color = MaterialTheme.colorScheme.secondaryContainer,
+                // Hidden while a chip from Home is flying in to become it.
+                color = if (flying) Color.Transparent else pillFill,
                 follow = reorder::dragFollowPx,
             )
             .nestedScroll(reorder.scrollBlocker),
@@ -340,7 +352,28 @@ private fun TabChips(
                     label = if (harness != null) "${tab.displayLabel} · $harness" else tab.displayLabel,
                     status = tab.status,
                     selected = tab.id == state.target?.tabId,
-                    modifier = reorder.handleModifier(tab),
+                    modifier = reorder.handleModifier(tab).let { chip ->
+                        if (tab.id != state.target?.tabId || flights == null) {
+                            chip
+                        } else {
+                            val key = ChipFlightKeys.tab(tab.id)
+                            // The landing spot for a chip opened from Home;
+                            // the real chip shows once the copy is down.
+                            chip
+                                .onGloballyPositioned {
+                                    // Unclipped: a chip half under the rail
+                                    // edge must not squash the copy; the
+                                    // reveal scroll moves it in and retargets.
+                                    flights.land(
+                                        key,
+                                        Rect(it.positionInWindow(), it.size.toSize()),
+                                        pillFill,
+                                        pillContent,
+                                    )
+                                }
+                                .graphicsLayer { alpha = if (flights.isInbound(key)) 0f else 1f }
+                        }
+                    },
                     onClick = { onSelectTab(workspace.id, tab.id) },
                     // Consume long-presses (the menu opens on UP via the drag
                     // detector instead): without this a dwell falls through

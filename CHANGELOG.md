@@ -1,9 +1,24 @@
 # Changelog
 
-## 2.7.0 — pre-release 1, 2026-12-05
+## 2.7.0 — pre-release 2, 2026-12-05
 
 Motion release. No terminal protocol, scroll, IME, connection or
 state-contract change.
+
+- pre2: Home -> Terminal is a container transform. The tapped tab chip (a
+  card tap flies the tab it opens) is handed to the terminal's tab rail and a
+  copy flies from the card into the rail, its corner opening into the
+  selection pill; the landing chip and rail pill stay empty until it lands.
+  Home recedes toward the viewer and fades, the terminal fades in, and its
+  first pane fades in once painted; back reverses the depth. The bottom bar
+  slides away instead of vanishing (offset and alpha only, so Home's padding
+  does not re-measure the list each frame). Terminal -> Terminal (a
+  notification while one is open) is a plain fade.
+- Measured: wrapping the NavHost in a `SharedTransitionLayout` (the stock
+  shared-element route) doubled the UI-thread draw of the open frame on the
+  API 37 emulator (interleaved runs: ~150–190ms → ~320–360ms). The one-chip
+  overlay (`ChipFlights`) keeps it at ~180–200ms; steady-state tab switching
+  is unchanged either way.
 
 - One sliding selection pill per rail. Workspace, tab and pane rails draw a
   single pill behind the chips (`RailIndicator`) instead of a fill per chip.
