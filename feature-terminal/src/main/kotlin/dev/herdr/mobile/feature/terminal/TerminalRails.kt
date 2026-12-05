@@ -1,5 +1,16 @@
 package dev.herdr.mobile.feature.terminal
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
@@ -30,10 +42,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.herdr.mobile.core.designsystem.StatusChip
+import dev.herdr.mobile.core.designsystem.railIndicator
+import dev.herdr.mobile.core.designsystem.rememberRailIndicator
 import dev.herdr.mobile.core.designsystem.rememberReorderState
 import dev.herdr.mobile.core.model.Pane
+import dev.herdr.mobile.core.model.Workspace
+
+/**
+ * Placement animation for rail chips. The dragged chip gets none: it is glued
+ * to the finger by its drag translation, and a placement glide from its old
+ * slot on every hop pulled it (and the selection pill) away from the finger.
+ */
+private fun railPlacement(dragging: Boolean): FiniteAnimationSpec<IntOffset>? =
+    if (dragging) {
+        null
+    } else {
+        spring(
+            stiffness = Spring.StiffnessMediumLow,
+            visibilityThreshold = IntOffset.VisibilityThreshold,
+        )
+    }
+
+/** Room left beside a chip scrolled into view on selection. */
+private val RailRevealMargin = 24.dp
 
 /** Which tab a long-press menu refers to. */
 internal data class TabMenuTarget(
@@ -139,16 +174,30 @@ internal fun WorkspaceRail(
             onLongPressWithoutMove = { ws -> onWorkspaceLongPress(ws.id, ws.label) },
         )
         LaunchedEffect(resetKey) { reorder.resetTo(snapshot.workspaces) }
+        val selectedId = state.target?.workspaceId
+        val indicator = rememberRailIndicator(
+            listState = reorder.listState,
+            selectedKey = selectedId,
+            selectedIndex = reorder.order.value.indexOfFirst { it.id == selectedId },
+            revealMarginPx = with(LocalDensity.current) { RailRevealMargin.toPx() },
+            draggingKey = { reorder.draggingKey.value },
+        )
         LazyRow(
             state = reorder.listState,
             modifier = Modifier
                 .weight(1f)
+                .railIndicator(
+                    indicator = indicator,
+                    listState = reorder.listState,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    follow = reorder::dragFollowPx,
+                )
                 .nestedScroll(reorder.scrollBlocker),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items(items = reorder.order.value, key = { it.id }) { workspace ->
-                Box(modifier = Modifier.animateItem() then reorder.draggedModifier(workspace) { it.id }) {
+                Box(modifier = Modifier.animateItem(placementSpec = railPlacement(reorder.isDragging(workspace) { it.id })) then reorder.draggedModifier(workspace) { it.id }) {
                     StatusChip(
                         label = workspace.label,
                         status = workspace.status,
@@ -160,6 +209,7 @@ internal fun WorkspaceRail(
                         onLongClick = {},
                         onMenuAction = { onWorkspaceLongPress(workspace.id, workspace.label) },
                         unselectedContainer = Color.Transparent,
+                        selectedContainer = Color.Transparent,
                     )
                     menuTarget?.takeIf { it.workspaceId == workspace.id }?.let { target ->
                         ChipActionsMenu(
@@ -175,6 +225,7 @@ internal fun WorkspaceRail(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun TabRail(
     state: TerminalUiState,
@@ -191,56 +242,124 @@ internal fun TabRail(
     resetKey: Long = 0,
 ) {
     val workspace = state.workspace ?: return
+    val motion = MaterialTheme.motionScheme
     // Keyboard and + stay pinned right while the tab chips scroll under them.
     Rail(modifier) {
-        val reorder = rememberReorderState(
-            items = workspace.tabs,
-            key = { it.id },
-            onDrop = { tab, to -> onMoveTab(tab.id, to) },
-            // Menu opens on UP-after-press, not on press: an open popup steals
-            // the gesture stream and drag-takeover becomes impossible.
-            onLongPressWithoutMove = { tab ->
-                onTabLongPress(workspace.id, tab.id, tab.displayLabel)
+        // A workspace switch slides the whole tab row on the same axis as the
+        // terminal below it. Per-item fades overlapped the two workspaces'
+        // labels ("dev" over "server") for a few frames.
+        AnimatedContent(
+            targetState = workspace,
+            contentKey = { it.id },
+            modifier = Modifier.weight(1f),
+            transitionSpec = {
+                val order = state.snapshot?.workspaces.orEmpty()
+                val from = order.indexOfFirst { it.id == initialState.id }
+                val to = order.indexOfFirst { it.id == targetState.id }
+                val dir = if (from < 0 || to < 0) 0 else to.compareTo(from).coerceIn(-1, 1)
+                val slide = motion.defaultSpatialSpec<IntOffset>()
+                (
+                    slideInHorizontally(slide) { width -> dir * width / 6 } +
+                        fadeIn(motion.defaultEffectsSpec())
+                    ) togetherWith (
+                    slideOutHorizontally(slide) { width -> -dir * width / 6 } +
+                        fadeOut(motion.fastEffectsSpec())
+                    ) using SizeTransform(clip = true)
             },
-        )
-        LaunchedEffect(resetKey) { reorder.resetTo(workspace.tabs) }
-        LazyRow(
-            state = reorder.listState,
-            modifier = Modifier
-                .weight(1f)
-                .nestedScroll(reorder.scrollBlocker),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(items = reorder.order.value, key = { it.id }) { tab ->
-                val harness = tab.harnessNames.joinToString(",").takeIf { it.isNotEmpty() }
-                Box(modifier = Modifier.animateItem() then reorder.draggedModifier(tab) { it.id }) {
-                    StatusChip(
-                        label = if (harness != null) "${tab.displayLabel} · $harness" else tab.displayLabel,
-                        status = tab.status,
-                        selected = tab.id == state.target?.tabId,
-                        modifier = reorder.handleModifier(tab),
-                        onClick = { onSelectTab(workspace.id, tab.id) },
-                        // Consume long-presses (the menu opens on UP via the drag
-                        // detector instead): without this a dwell falls through
-                        // to tap and the UP races the drag-end callback.
-                        onLongClick = {},
-                        onMenuAction = { onTabLongPress(workspace.id, tab.id, tab.displayLabel) },
-                        unselectedContainer = Color.Transparent,
-                    )
-                    menuTarget?.takeIf { it.tabId == tab.id }?.let { target ->
-                        ChipActionsMenu(
-                            label = target.label,
-                            onDismiss = onDismissMenu,
-                            onRename = { onRenameMenu(target) },
-                            onClose = { onCloseMenu(target) },
-                        )
-                    }
-                }
-            }
+            label = "tab-rail-workspace",
+        ) { workspace ->
+            TabChips(
+                workspace = workspace,
+                state = state,
+                onSelectTab = onSelectTab,
+                onTabLongPress = onTabLongPress,
+                onMoveTab = onMoveTab,
+                menuTarget = menuTarget,
+                onDismissMenu = onDismissMenu,
+                onRenameMenu = onRenameMenu,
+                onCloseMenu = onCloseMenu,
+                resetKey = resetKey,
+            )
         }
         RailIconButton(Icons.Filled.Keyboard, "Terminal keyboard", onSummonKeyboard)
         RailIconButton(Icons.Filled.Add, "New tab in ${workspace.label}", onAddTab)
+    }
+}
+
+/** One workspace's tab chips; the unit [TabRail] slides on a workspace switch. */
+@Composable
+private fun TabChips(
+    workspace: Workspace,
+    state: TerminalUiState,
+    onSelectTab: (workspaceId: String, tabId: String) -> Unit,
+    onTabLongPress: (workspaceId: String, tabId: String, label: String) -> Unit,
+    onMoveTab: (tabId: String, toIndex: Int) -> Unit,
+    menuTarget: TabMenuTarget?,
+    onDismissMenu: () -> Unit,
+    onRenameMenu: (TabMenuTarget) -> Unit,
+    onCloseMenu: (TabMenuTarget) -> Unit,
+    resetKey: Long,
+) {
+    val reorder = rememberReorderState(
+        items = workspace.tabs,
+        key = { it.id },
+        onDrop = { tab, to -> onMoveTab(tab.id, to) },
+        // Menu opens on UP-after-press, not on press: an open popup steals
+        // the gesture stream and drag-takeover becomes impossible.
+        onLongPressWithoutMove = { tab ->
+            onTabLongPress(workspace.id, tab.id, tab.displayLabel)
+        },
+    )
+    LaunchedEffect(resetKey) { reorder.resetTo(workspace.tabs) }
+    val selectedId = state.target?.tabId
+    val indicator = rememberRailIndicator(
+        listState = reorder.listState,
+        selectedKey = selectedId,
+        selectedIndex = reorder.order.value.indexOfFirst { it.id == selectedId },
+        revealMarginPx = with(LocalDensity.current) { RailRevealMargin.toPx() },
+        draggingKey = { reorder.draggingKey.value },
+    )
+    LazyRow(
+        state = reorder.listState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .railIndicator(
+                indicator = indicator,
+                listState = reorder.listState,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                follow = reorder::dragFollowPx,
+            )
+            .nestedScroll(reorder.scrollBlocker),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(items = reorder.order.value, key = { it.id }) { tab ->
+            val harness = tab.harnessNames.joinToString(",").takeIf { it.isNotEmpty() }
+            Box(modifier = Modifier.animateItem(placementSpec = railPlacement(reorder.isDragging(tab) { it.id })) then reorder.draggedModifier(tab) { it.id }) {
+                StatusChip(
+                    label = if (harness != null) "${tab.displayLabel} · $harness" else tab.displayLabel,
+                    status = tab.status,
+                    selected = tab.id == state.target?.tabId,
+                    modifier = reorder.handleModifier(tab),
+                    onClick = { onSelectTab(workspace.id, tab.id) },
+                    // Consume long-presses (the menu opens on UP via the drag
+                    // detector instead): without this a dwell falls through
+                    // to tap and the UP races the drag-end callback.
+                    onLongClick = {},
+                    onMenuAction = { onTabLongPress(workspace.id, tab.id, tab.displayLabel) },
+                    unselectedContainer = Color.Transparent,
+                    selectedContainer = Color.Transparent,
+                )
+                menuTarget?.takeIf { it.tabId == tab.id }?.let { target ->
+                    ChipActionsMenu(
+                        label = target.label,
+                        onDismiss = onDismissMenu,
+                        onRename = { onRenameMenu(target) },
+                        onClose = { onCloseMenu(target) },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -259,8 +378,18 @@ internal fun PaneRail(
     modifier: Modifier = Modifier,
 ) {
     if (panes.size < 2) return
+    val listState = rememberLazyListState()
+    val indicator = rememberRailIndicator(
+        listState = listState,
+        selectedKey = activePaneId,
+        selectedIndex = panes.indexOfFirst { it.id == activePaneId },
+        revealMarginPx = with(LocalDensity.current) { RailRevealMargin.toPx() },
+    )
     LazyRow(
-        modifier = modifier.fillMaxWidth(),
+        state = listState,
+        modifier = modifier
+            .fillMaxWidth()
+            .railIndicator(indicator, listState, MaterialTheme.colorScheme.secondaryContainer),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -276,6 +405,7 @@ internal fun PaneRail(
                 selected = pane.id == activePaneId,
                 onClick = { onSelectPane(pane.id) },
                 unselectedContainer = Color.Transparent,
+                selectedContainer = Color.Transparent,
             )
         }
     }

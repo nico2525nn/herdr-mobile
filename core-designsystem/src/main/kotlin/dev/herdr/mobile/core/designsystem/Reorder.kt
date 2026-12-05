@@ -391,26 +391,37 @@ class ReorderState<T>(
      * translation is finger-travel minus slot displacement, so the item stays
      * glued to the finger across hops instead of drifting by a slot per hop.
      */
+    /**
+     * Main-axis translation that keeps the dragged item under the finger, or 0
+     * when [itemKey] is not being dragged. Reads snapshot state: call it from
+     * a draw/layer block so only that phase re-runs. A selection indicator
+     * drawn behind the list adds the same value so it travels with the chip.
+     */
+    fun dragFollowPx(itemKey: Any): Float {
+        if (draggingKey.value != itemKey) return 0f
+        val info = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == itemKey }
+        // Finger center (list coords) minus live slot center. Live layout is
+        // safe here (rendering only — hop logic never reads it) and keeps the
+        // glide smooth during settle animations. Scroll-corrected like the
+        // hop math (auto-scroll shifts slots).
+        val fingerCenter = anchorOffsetPx.value + dragOffsetPx.value +
+            anchorSizePx.value / 2f +
+            (listState.layoutInfo.viewportStartOffset - anchorViewportPx.value)
+        val slotCenter = if (info != null) {
+            info.offset + info.size / 2f
+        } else {
+            anchorOffsetPx.value + anchorSizePx.value / 2f
+        }
+        return fingerCenter - slotCenter
+    }
+
     fun draggedModifier(item: T, key: (T) -> Any): Modifier {
         if (!isDragging(item, key)) return Modifier
         val itemKey = key(item)
         return Modifier
             .graphicsLayer {
-                val info = listState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.key == itemKey }
-                // Finger center (list coords) minus live slot center. Live
-                // layout is safe here (rendering only — hop logic never reads
-                // it) and keeps the glide smooth during settle animations.
-                // Scroll-corrected like the hop math (auto-scroll shifts slots).
-                val fingerCenter = anchorOffsetPx.value + dragOffsetPx.value +
-                    anchorSizePx.value / 2f +
-                    (listState.layoutInfo.viewportStartOffset - anchorViewportPx.value)
-                val slotCenter = if (info != null) {
-                    info.offset + info.size / 2f
-                } else {
-                    anchorOffsetPx.value + anchorSizePx.value / 2f
-                }
-                val follow = fingerCenter - slotCenter
+                val follow = dragFollowPx(itemKey)
                 if (vertical.value) translationY = follow else translationX = follow
                 scaleX = 1.02f
                 scaleY = 1.02f

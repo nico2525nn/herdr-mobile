@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.7.0 — pre-release 1, 2026-12-05
+
+Motion release. No terminal protocol, scroll, IME, connection or
+state-contract change.
+
+- One sliding selection pill per rail. Workspace, tab and pane rails draw a
+  single pill behind the chips (`RailIndicator`) instead of a fill per chip.
+  It is anchored to the selected chip's live slot, so scrolling moves it in
+  the same frame; a selection change glides with the motion scheme's spatial
+  springs, the leading edge on the fast spring and the trailing edge on the
+  default one, so it stretches toward the target and settles. A reorder
+  glides with the chips; a dragged chip and its pill stay under the finger
+  (the dragged chip no longer runs a placement glide from its old slot on
+  every hop). A newly selected chip is scrolled fully into view.
+- Pane switches are a shared-axis transition. The leaving pane's last frame
+  is recorded as a `Picture` (no bitmap copy: ~0.14ms vs 6–8ms for
+  `captureFrameWithCursor` on the API 37 emulator) and slides out while
+  dimming to 40%; the arriving pane stays invisible until its engine has
+  painted the first bytes, then slides in from the side of its chip while the
+  old frame clears. Direction follows rail order (workspace, then tab, then
+  pane). A 600ms hold cap and failure messages end the hold early.
+- The "Opening …" line no longer flashes on every tab switch: it appears only
+  if an attach is still running after 600ms. Failures, a link that is not up
+  and "No pane selected" still show at once.
+- Switching workspace slides the whole tab row with the terminal instead of
+  cross-fading the two workspaces' chips over each other.
+- Chip labels cross-fade their colour with the pill instead of snapping.
+- Measured on the API 37 emulator against the private TUI daemon: tap →
+  `openTarget` → backend published 220–320ms (the daemon's attach) → first
+  bytes +6–40ms → first painted frame +1 vsync. The transition covers that
+  gap with motion instead of a placeholder.
+
 ## 2.6.0 — 2026-12-04
 
 UI/theme release. No terminal protocol, scroll, IME, connection or

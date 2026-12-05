@@ -1,5 +1,6 @@
 package dev.herdr.mobile.core.designsystem
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -76,14 +77,26 @@ fun StatusChip(
      * carries a surface and the rail reads as a line of labels.
      */
     unselectedContainer: Color = Color.Unspecified,
+    /**
+     * Fill of a selected chip. Rails pass [Color.Transparent] because a shared
+     * [railIndicator] pill slides behind the selection instead.
+     */
+    selectedContainer: Color = Color.Unspecified,
 ) {
     val colors = MaterialTheme.colorScheme
     val container = when {
+        selected && selectedContainer != Color.Unspecified -> selectedContainer
         selected -> colors.secondaryContainer
         unselectedContainer != Color.Unspecified -> unselectedContainer
         else -> colors.surfaceContainerHigh
     }
-    val content = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
+    // The label colour cross-fades with the pill's arrival instead of
+    // snapping on the tap frame.
+    val content by animateColorAsState(
+        targetValue = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "status-chip-content",
+    )
 
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()

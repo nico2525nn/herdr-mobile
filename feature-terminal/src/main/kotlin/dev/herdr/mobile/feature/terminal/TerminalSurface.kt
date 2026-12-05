@@ -73,6 +73,14 @@ internal fun TerminalSurface(
     cjkFocus: FocusRequester,
     cjkFieldFocused: Boolean,
     modifier: Modifier = Modifier,
+    /** The engine has drawn the first bytes of this backend. */
+    onPainted: () -> Unit = {},
+    /**
+     * This backend's view is going away. [capture] records its last frame;
+     * call it only when a transition will use it.
+     */
+    onLeaving: (ownerTarget: TerminalTarget?, capture: () -> android.graphics.Picture?) -> Unit =
+        { _, _ -> },
 ) {
     val backend = state.backend ?: return
     val backendState by backend.state.collectAsStateWithLifecycle(initialValue = BackendState.Idle)
@@ -254,8 +262,29 @@ internal fun TerminalSurface(
 
     // Bytes → engine → frame. The replay buffer exists only for the attach
     // race; once the pump is draining it, release it.
+    // Fed + painted marks the first real frame: the switch transition keeps
+    // the old pane on screen until then, and a view that never painted has
+    // nothing worth capturing when it leaves.
+    val painted = remember(controller) { booleanArrayOf(false) }
+    val currentOnPainted = rememberUpdatedState(onPainted)
     LaunchedEffect(backend, controller) {
-        backend.bytes.collect { data -> controller.feed(data) }
+        kotlinx.coroutines.coroutineScope {
+            var fed = false
+            backend.bytes.collect { data ->
+                controller.feed(data)
+                if (!fed) {
+                    fed = true
+                    // Engine output is posted to the main thread and drawn on
+                    // the next vsync: one frame later the grid holds real text,
+                    // so the reveal never fades in an empty terminal.
+                    launch {
+                        repeat(PAINT_SETTLE_FRAMES) { withFrameNanos { } }
+                        painted[0] = true
+                        currentOnPainted.value()
+                    }
+                }
+            }
+        }
     }
     // The replay cache exists for the attach race; dropping it on the very
     // first frame can discard the rest of a multi-frame prelude.
@@ -424,8 +453,21 @@ internal fun TerminalSurface(
         }
     }
 
+    val ownerTarget = remember(controller) { state.target }
+    val currentOnLeaving = rememberUpdatedState(onLeaving)
     DisposableEffect(controller) {
-        onDispose { controller.close() }
+        onDispose {
+            try {
+                // Capture before close(): the engine still holds the screen.
+                currentOnLeaving.value(ownerTarget) {
+                    if (painted[0]) controller.view.captureFramePicture() else null
+                }
+            } finally {
+                // A transition must never cost the native session and its
+                // resize lock.
+                controller.close()
+            }
+        }
     }
 
     TerminalDiagnostics(
@@ -453,3 +495,6 @@ private fun syncSticky(
         attempts++
     }
 }
+
+/** Frames between the first fed bytes and a frame the engine has drawn. */
+private const val PAINT_SETTLE_FRAMES = 1
