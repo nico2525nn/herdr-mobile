@@ -22,10 +22,8 @@ pane.
   the attach prelude.
 - **One signed APK per ABI; never a universal APK.** Releases also carry the
   daemon tarball and `install.sh`.
-- **Versions are integers only.** Tags and `versionName` are `vX.Y.Z` /
-  `X.Y.Z` with no suffix: update tools do not read `v2.7.0-pre1` as a
-  version. A pre-release is its own integer version (e.g. `v2.7.1`) marked
-  Prerelease on GitHub, with its own `versionCode`; never a `-preN` tag.
+- **Every published build bumps `versionCode`, pre-releases included.** A
+  pre-release and its GA never share a `versionCode`.
 
 ## Architecture & Data Flow
 
