@@ -34,7 +34,6 @@ smoke.sh: refusing the live daemon at $BASE_URL.
 EOF
   exit 2
 fi
-APK="${APK:-app/build/outputs/apk/debug/app-debug.apk}"
 PKG="${PKG:-dev.herdr.mobile.debug}"
 ACTIVITY="$PKG/dev.herdr.mobile.MainActivity"
 WORKDIR="$(mktemp -d)"
@@ -63,10 +62,33 @@ HOST_SCROLL_THRESHOLD="${HOST_SCROLL_THRESHOLD:-5000}"
 
 say()   { printf '  %s\n' "$*"; }
 pass()  { printf 'PASS  %s\n' "$*"; }
-fail()  { printf 'FAIL  %s\n' "$*"; FAILED=1; }
+FAIL_N=0
+fail()  {
+  printf 'FAIL  %s\n' "$*"
+  FAILED=1
+  # Evidence for a run nobody watched (GitHub runners): the screen and the
+  # UI tree at the moment of the failure.
+  FAIL_N=$((FAIL_N + 1))
+  adb_ exec-out screencap -p > "$WORKDIR/fail-$FAIL_N.png" 2>/dev/null || true
+  ui_dump > "$WORKDIR/fail-$FAIL_N.xml" 2>/dev/null || true
+  cp -f "$WORKDIR/fail-$FAIL_N".* "$ARTIFACTS"/ 2>/dev/null || true
+}
 
 adb_() { adb -s "$SERIAL" "$@"; }
 api()  { curl -s --max-time 10 "$@"; }
+
+# Waits are conditions, not sleeps: every step polls what it needs (pane
+# scroll rows, IME state, a settled screen) and moves on the moment it holds.
+# wait_for <seconds> <command...>
+wait_for() {
+  local timeout="$1"; shift
+  local end=$((SECONDS + timeout))
+  while :; do
+    "$@" && return 0
+    (( SECONDS >= end )) && return 1
+    sleep 0.15
+  done
+}
 
 cleanup() {
   if [[ -n "$WS" ]]; then
@@ -94,6 +116,176 @@ for w in d["workspaces"]:
 }
 trap cleanup EXIT
 
+# ------------------------------------------------------------ image + UI tools
+# One helper for every pixel check (a Python start per check, no heredocs in
+# loops). Regions are fractions of the screen, except the rails band, whose
+# rows are the same physical pixels the smoke has always used.
+cat > "$WORKDIR/img.py" <<'IMGPY'
+import sys
+from PIL import Image, ImageChops
+
+def gray(p):
+    return Image.open(p).convert("L")
+
+def diff(a, b):
+    hist = ImageChops.difference(gray(a), gray(b)).histogram()
+    return sum(hist[31:])
+
+def ink(path):
+    # Text pixels in the terminal band: dense output vs a bare prompt.
+    im = gray(path)
+    w, h = im.size
+    band = im.crop((0, int(h * 0.15), w, int(h * 0.65)))
+    hist = band.histogram()
+    bg = max(range(256), key=lambda v: hist[v])
+    return sum(c for v, c in enumerate(hist) if abs(v - bg) > 40)
+
+def rails(path):
+    im = Image.open(path).convert("RGB")
+    band = [im.getpixel((x, y)) for y in range(70, 260, 6) for x in range(0, im.width, 6)]
+    common = max(set(band), key=band.count)
+    n = sum(1 for p in band if sum(abs(a - b) for a, b in zip(p, common)) > 30)
+    return n > 200
+
+def green(path):
+    im = Image.open(path).convert("RGB")
+    w, h = im.size
+    n = 0
+    for y in range(int(h * 0.35), int(h * 0.88), 2):
+        for x in range(0, w, 2):
+            r, g, b = im.getpixel((x, y))
+            if g > r + 20 and g > b + 10:
+                n += 1
+    return n >= 15
+
+def cursor(path):
+    # The cursor cell is a solid block: a glyph never fills an 8x8 rectangle.
+    # Accept any bright neutral (theme cursor or white): the shape is the signal.
+    im = Image.open(path).convert("RGB")
+    w, h = im.size
+    for y in range(int(h * 0.55), int(h * 0.92) - 8, 2):
+        for x in range(0, w - 8, 1):
+            solid = True
+            for yy in range(0, 8, 2):
+                for xx in range(0, 8, 2):
+                    r, g, b = im.getpixel((x + xx, y + yy))
+                    if not (r >= 170 and g >= 180 and b >= 180):
+                        solid = False
+                        break
+                if not solid:
+                    break
+            if solid:
+                return True
+    return False
+
+cmd, args = sys.argv[1], sys.argv[2:]
+if cmd == "diff":
+    print(diff(*args))
+elif cmd == "ink":
+    print(ink(*args))
+else:
+    raise SystemExit(0 if {"rails": rails, "green": green, "cursor": cursor}[cmd](*args) else 1)
+IMGPY
+img() { python3 "$WORKDIR/img.py" "$@"; }
+
+shot() { adb_ exec-out screencap -p > "$1"; }
+changed() { img diff "$1" "$2"; }
+green_prompt() { img green "$1"; }
+cursor_block() { img cursor "$1"; }
+
+# A settled screen: two captures ~0.3s apart that differ by less than a
+# cursor blink plus anti-aliasing. With BASE, the screen must also have moved
+# at least MIN pixels away from BASE first (a tap whose effect starts a frame
+# later must not settle on the old screen). On timeout the last capture is
+# kept, so the caller's own check reports the real state.
+# settle <out.png> [timeout] [base.png] [min-change]
+STABLE_PX="${STABLE_PX:-3000}"
+settle() {
+  local out="$1" timeout="${2:-6}" base="${3:-}" min="${4:-0}"
+  local prev="$WORKDIR/.settle-prev.png" cur="$WORKDIR/.settle-cur.png"
+  local end=$((SECONDS + timeout))
+  shot "$prev"
+  while :; do
+    sleep 0.15
+    shot "$cur"
+    if (( $(changed "$prev" "$cur") < STABLE_PX )); then
+      if [[ -z "$base" ]] || (( $(changed "$base" "$cur") >= min )); then
+        cp -f "$cur" "$out"
+        return 0
+      fi
+    fi
+    if (( SECONDS >= end )); then
+      cp -f "$cur" "$out"
+      return 1
+    fi
+    mv -f "$cur" "$prev"
+  done
+}
+
+# A finished pane switch. A switch passes through still screens of its own:
+# the leaving frame, dimmed and held up to 600ms for the new pane's first
+# paint, then a blank or "Opening" surface while it attaches. Each is stable
+# for longer than two captures and far from the base, so a plain settle can
+# stop there. Require the arriving pane's ink range (measured: the less page
+# ~178k, tab two's `seq` output ~15k, the attach gap <1k) and a screen still
+# unchanged one second later.
+# settle_switch <out.png> <timeout> <base.png> <min-change> <ink-lo> <ink-hi>
+settle_switch() {
+  local out="$1" timeout="$2" base="$3" min="$4" lo="$5" hi="$6"
+  local held="$WORKDIR/.held.png" ink end=$((SECONDS + timeout))
+  while :; do
+    if settle "$out" 3 "$base" "$min"; then
+      ink=$(img ink "$out")
+      if (( ink >= lo && ink <= hi )); then
+        sleep 1
+        shot "$held"
+        if (( $(changed "$out" "$held") < STABLE_PX )); then
+          cp -f "$held" "$out"
+          return 0
+        fi
+      fi
+    fi
+    (( SECONDS >= end )) && return 1
+    sleep 0.15
+  done
+}
+LESS_INK=100000      # tab one: the dense less page
+SEQ_INK_LO=5000      # tab two: short seq lines, above the attach gap
+SEQ_INK_HI=80000     # ... and well below the less page (dimmed or not)
+
+# One uiautomator round trip (dump straight to stdout), parsed as often as
+# needed. A dump costs ~2s on an emulator; never dump in a tight loop.
+ui_dump() { adb_ exec-out uiautomator dump /dev/tty 2>/dev/null || true; }
+UI_XML=""
+refresh_ui() { UI_XML="$(ui_dump)"; }
+ui_bounds() { # <text|content-desc> <value>  (from the last refresh_ui)
+  printf '%s' "$UI_XML" | python3 -c '
+import re,sys
+x=sys.stdin.read()
+m=re.search(sys.argv[1] + r"=\"" + re.escape(sys.argv[2]) + r"\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", x)
+print("" if not m else f"{(int(m.group(1))+int(m.group(3)))//2} {(int(m.group(2))+int(m.group(4)))//2}")' "$1" "$2"
+}
+ui_has() { refresh_ui; grep -q "$1" <<<"$UI_XML"; }
+
+pane_scroll() {
+  # offset / max / viewport rows for one pane, from the authoritative snapshot.
+  api "$BASE_URL/v1/snapshot" | PANE="$1" python3 -c '
+import json,os,sys
+pane=os.environ["PANE"]
+for w in json.load(sys.stdin).get("workspaces", []):
+    for t in w.get("tabs", []):
+        for p in t.get("panes", []):
+            if p.get("id") == pane:
+                s = p.get("scroll") or {}
+                print(s.get("offsetFromBottom", 0), s.get("maxOffsetFromBottom", 0), s.get("viewportRows", 0))
+                raise SystemExit(0)
+raise SystemExit(1)'
+}
+snapshot_has() { [[ "$(api "$BASE_URL/v1/snapshot")" == *"\"$1\""* ]]; }
+
+ime_shown() { adb_ shell dumpsys input_method 2>/dev/null | grep -o 'mInputShown=[a-z]*' | head -1; }
+ime_is() { [[ "$(ime_shown)" == "mInputShown=$1" ]]; }
+
 # ---------------------------------------------------------------- preconditions
 say "device $(adb_ get-serialno)"
 api "$BASE_URL/v1/health" | grep -q '"ok":true' || { fail "daemon not reachable at $BASE_URL"; exit 1; }
@@ -116,62 +308,32 @@ print(",".join(sorted(w["id"] for w in json.load(sys.stdin)["workspaces"] if w.g
 say "focused workspace before: ${FOCUS_BEFORE:-none}"
 WS=$(api -X POST "$BASE_URL/v1/workspace" -H 'Content-Type: application/json' \
       -d "{\"cwd\":\"/tmp\",\"label\":\"$LABEL\",\"focus\":false}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["workspaceId"])')
-sleep 2
+wait_for 10 snapshot_has "$WS:p1" || fail "workspace pane $WS:p1 never appeared"
+# The pty buffers input typed before the shell's first prompt.
 api -X POST "$BASE_URL/v1/pane/$WS:p1/input" -H 'Content-Type: application/json' \
     -d "{\"text\":\"less $LINES\\n\"}" >/dev/null
-sleep 4
 
+# Open the pane the way a notification does (debug-only entry point); the
+# Home card tap is checked at the end, once everything else has run.
 adb_ shell am force-stop "$PKG"
-adb_ shell am start -n "$ACTIVITY" >/dev/null
-sleep 8
-
-# Bring the card into view and open it. The Home list is a grid; swiping up a
-# few times reaches the newest workspace regardless of how many exist.
-for _ in $(seq 1 8); do
-  adb_ shell rm -f /sdcard/smoke.xml >/dev/null 2>&1; adb_ shell uiautomator dump /sdcard/smoke.xml >/dev/null 2>&1 || true
-  if adb_ shell cat /sdcard/smoke.xml 2>/dev/null | grep -q "text=\"$LABEL\""; then break; fi
-  adb_ shell input touchscreen swipe 540 1900 540 700 250
-  sleep 1
-done
-
-BOUNDS=$(adb_ shell cat /sdcard/smoke.xml 2>/dev/null |
-  python3 -c '
-import re,sys
-x=sys.stdin.read()
-import os,re as _re
-label=os.environ["SMOKE_LABEL"]
-m=re.search(r"text=\"" + _re.escape(label) + r"\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", x)
-print("" if not m else f"{(int(m.group(1))+int(m.group(3)))//2} {(int(m.group(2))+int(m.group(4)))//2}")' || true)
-[[ -n "$BOUNDS" ]] || { fail "workspace card not found on Home"; exit 1; }
-adb_ shell input tap $BOUNDS
-sleep 9
-
-shot() { adb_ exec-out screencap -p > "$1"; }
-changed() {
-  python3 - "$1" "$2" <<'PY'
-import sys
-from PIL import Image, ImageChops
-a = Image.open(sys.argv[1]).convert("L")
-b = Image.open(sys.argv[2]).convert("L")
-hist = ImageChops.difference(a, b).histogram()
-print(sum(c for v, c in enumerate(hist) if v > 30))
-PY
+adb_ shell am start -W -n "$ACTIVITY" >/dev/null
+adb_ shell am start -n "$PKG/dev.herdr.mobile.DebugOpenTargetActivity" \
+  --es workspace "$WS" --es tab "$WS:t1" --es pane "$WS:p1" >/dev/null
+opened() {
+  settle "$WORKDIR/rails.png" 2 && img rails "$WORKDIR/rails.png" &&
+    (( $(img ink "$WORKDIR/rails.png") > LESS_INK ))
 }
+wait_for 20 opened || true
+# Home also has rails-like ink: only the terminal has the keyboard button.
+if ! wait_for 6 ui_has 'content-desc="Terminal keyboard"'; then
+  fail "the pane did not open (no terminal keyboard button)"
+  exit 1
+fi
 
 # Compose rails must be visible above the terminal. The AndroidView interop
 # handler does not clip child views; an unclipped terminal background painted
 # them black while the semantics tree still listed them.
-shot "$WORKDIR/rails.png"
-if python3 - "$WORKDIR/rails.png" <<'PY'
-import sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGB")
-band = [im.getpixel((x, y)) for y in range(70, 260, 6) for x in range(0, im.width, 6)]
-common = max(set(band), key=band.count)
-ink = sum(1 for p in band if sum(abs(a - b) for a, b in zip(p, common)) > 30)
-raise SystemExit(0 if ink > 200 else 1)
-PY
-then
+if img rails "$WORKDIR/rails.png"; then
   pass "tab/workspace rails are visible"
 else
   fail "rails are not painted (terminal view clipped?)"
@@ -184,52 +346,40 @@ fi
 TAB2=$(api -X POST "$BASE_URL/v1/tab" -H 'Content-Type: application/json' \
   -d "{\"workspaceId\":\"$WS\",\"label\":\"two\",\"focus\":false}" 2>/dev/null |
   python3 -c 'import sys,json;print(json.load(sys.stdin).get("tabId",""))' 2>/dev/null)
-sleep 2
-tab_bounds() {
-  adb_ shell rm -f /sdcard/tabs.xml >/dev/null 2>&1; adb_ shell uiautomator dump /sdcard/tabs.xml >/dev/null 2>&1 || true
-  adb_ shell cat /sdcard/tabs.xml 2>/dev/null |
-    python3 -c '
-import re,sys
-x=sys.stdin.read()
-m=re.search(r"text=\"" + sys.argv[1] + r"\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", x)
-print("" if not m else f"{(int(m.group(1))+int(m.group(3)))//2} {(int(m.group(2))+int(m.group(4)))//2}")' "$1"
-}
-desc_bounds() {
-  adb_ shell rm -f /sdcard/desc.xml >/dev/null 2>&1; adb_ shell uiautomator dump /sdcard/desc.xml >/dev/null 2>&1 || true
-  adb_ shell cat /sdcard/desc.xml 2>/dev/null |
-    python3 -c '
-import re,sys
-x=sys.stdin.read()
-m=re.search(r"content-desc=\"" + re.escape(sys.argv[1]) + r"\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", x)
-print("" if not m else f"{(int(m.group(1))+int(m.group(3)))//2} {(int(m.group(2))+int(m.group(4)))//2}")' "$1"
-}
-
-pane_scroll() {
-  # offset / max / viewport rows for one pane, from the authoritative snapshot.
-  api "$BASE_URL/v1/snapshot" | PANE="$1" python3 -c '
-import json,os,sys
-pane=os.environ["PANE"]
-for w in json.load(sys.stdin).get("workspaces", []):
-    for t in w.get("tabs", []):
-        for p in t.get("panes", []):
-            if p.get("id") == pane:
-                s = p.get("scroll") or {}
-                print(s.get("offsetFromBottom", 0), s.get("maxOffsetFromBottom", 0), s.get("viewportRows", 0))
-                raise SystemExit(0)
-raise SystemExit(1)'
-}
+# One dump for every control the smoke taps: the rails and the key panel do
+# not move while the pane content changes.
+rail_ready() { refresh_ui; [[ -n "$(ui_bounds text two)" ]]; }
+wait_for 12 rail_ready || true
+TWO_BOUNDS="$(ui_bounds text two)"
+ONE_BOUNDS="$(ui_bounds text 1)"
+KEYBOARD_BOUNDS="$(ui_bounds content-desc "Terminal keyboard")"
+HOME_BOUNDS="$(ui_bounds text HOME)"
 
 keyboard_tap() {
-  local bounds
-  bounds="$(desc_bounds "Terminal keyboard")"
-  if [[ -z "$bounds" ]]; then
+  if [[ -z "$KEYBOARD_BOUNDS" ]]; then
+    refresh_ui
+    KEYBOARD_BOUNDS="$(ui_bounds content-desc "Terminal keyboard")"
+  fi
+  if [[ -z "$KEYBOARD_BOUNDS" ]]; then
     fail "keyboard button not found in the tab rail"
-    return 1
+    return 0
+  fi
+  adb_ shell input tap $KEYBOARD_BOUNDS
+}
+# tab_tap <cached bounds> <chip text>: re-reads the tree when the cache is empty.
+tab_tap() {
+  local bounds="$1"
+  if [[ -z "$bounds" ]]; then
+    refresh_ui
+    bounds="$(ui_bounds text "$2")"
+  fi
+  if [[ -z "$bounds" ]]; then
+    fail "tab chip '$2' not found"
+    return 0
   fi
   adb_ shell input tap $bounds
 }
 
-TWO_BOUNDS="$(tab_bounds two)"
 if [[ -n "$TWO_BOUNDS" && -n "$TAB2" ]]; then
   # Tab two is a plain shell. Give it enough output for real host scrollback
   # (the CLI row count, not a pixel guess) and open it.
@@ -247,11 +397,11 @@ raise SystemExit(1)' 2>/dev/null || true)
     api -X POST "$BASE_URL/v1/pane/$TAB2_PANE/input" -H 'Content-Type: application/json' \
         -d '{"text":"seq 1 320\n"}' >/dev/null
     HOST_MAX=0
-    for _ in $(seq 1 40); do
+    host_ready() {
       read -r HOST_OFF HOST_MAX HOST_VIEW <<< "$(pane_scroll "$TAB2_PANE" || true)"
-      (( HOST_MAX > 0 )) && break
-      sleep 0.5
-    done
+      (( HOST_MAX > 0 ))
+    }
+    wait_for 20 host_ready || true
     if (( HOST_MAX <= 0 )); then
       fail "tab two never produced host scrollback (max=$HOST_MAX)"
     fi
@@ -261,16 +411,21 @@ raise SystemExit(1)' 2>/dev/null || true)
 
   shot "$WORKDIR/tab-one.png"
   adb_ shell input tap $TWO_BOUNDS
-  sleep 3
-  shot "$WORKDIR/tab-two.png"
+  settle_switch "$WORKDIR/tab-two.png" 12 "$WORKDIR/tab-one.png" 20000 "$SEQ_INK_LO" "$SEQ_INK_HI" || true
 
   if [[ -n "${TAB2_PANE:-}" ]] && (( HOST_MAX > 0 )); then
     read -r HOST_BEFORE _ HOST_VIEW <<< "$(pane_scroll "$TAB2_PANE")"
     # Measured direction: finger DOWN moves toward history (offset grows),
     # finger UP returns toward live. Assert row counts, not just pixels.
     adb_ shell input touchscreen swipe 540 1000 540 1400 700
-    sleep 3
-    shot "$WORKDIR/host-scroll-older.png"
+    host_moved() {
+      read -r HOST_AFTER HOST_MAX_AFTER HOST_VIEW_AFTER <<< "$(pane_scroll "$TAB2_PANE")"
+      (( HOST_AFTER != HOST_BEFORE ))
+    }
+    wait_for 5 host_moved || true
+    settle "$WORKDIR/host-scroll-older.png" 5 "$WORKDIR/tab-two.png" "$HOST_SCROLL_THRESHOLD" || true
+    # The scroll is coalesced (40ms) and may land in two steps: read the
+    # settled row count, not the first change.
     read -r HOST_AFTER HOST_MAX_AFTER HOST_VIEW_AFTER <<< "$(pane_scroll "$TAB2_PANE")"
     HOST_MOVED=$(( HOST_AFTER - HOST_BEFORE ))
     HOST_PIXELS=$(changed "$WORKDIR/tab-two.png" "$WORKDIR/host-scroll-older.png")
@@ -287,8 +442,12 @@ raise SystemExit(1)' 2>/dev/null || true)
     fi
 
     adb_ shell input touchscreen swipe 540 1400 540 1000 700
-    sleep 3
-    shot "$WORKDIR/host-scroll-live.png"
+    host_back() {
+      read -r HOST_BACK _ _ <<< "$(pane_scroll "$TAB2_PANE")"
+      (( HOST_BACK < HOST_AFTER ))
+    }
+    wait_for 5 host_back || true
+    settle "$WORKDIR/host-scroll-live.png" 4 || true
     read -r HOST_BACK _ _ <<< "$(pane_scroll "$TAB2_PANE")"
     if (( HOST_BACK < HOST_AFTER )); then
       pass "host scroll returned toward live (${HOST_AFTER} -> ${HOST_BACK})"
@@ -297,9 +456,8 @@ raise SystemExit(1)' 2>/dev/null || true)
     fi
   fi
 
-  ONE_BOUNDS="$(tab_bounds 1)"
-  [[ -n "$ONE_BOUNDS" ]] && adb_ shell input tap $ONE_BOUNDS
-  sleep 3
+  tab_tap "$ONE_BOUNDS" 1
+  settle_switch "$WORKDIR/back-to-one.png" 12 "$WORKDIR/tab-two.png" 20000 "$LESS_INK" 999999999 || true
   TAB_DELTA=$(changed "$WORKDIR/tab-one.png" "$WORKDIR/tab-two.png")
   if (( TAB_DELTA > 20000 )); then
     pass "tab switch replaces the terminal view ($TAB_DELTA px)"
@@ -310,10 +468,9 @@ else
   fail "second tab chip not found"
 fi
 
-shot "$WORKDIR/scroll-before.png"
+settle "$WORKDIR/scroll-before.png" 4 || true
 adb_ shell input touchscreen swipe 540 1400 540 1000 700
-sleep 3
-shot "$WORKDIR/scroll-after.png"
+settle "$WORKDIR/scroll-after.png" 6 "$WORKDIR/scroll-before.png" "$SCROLL_THRESHOLD" || true
 DELTA=$(changed "$WORKDIR/scroll-before.png" "$WORKDIR/scroll-after.png")
 if (( DELTA > SCROLL_THRESHOLD )); then
   pass "one drag moves the pane (${DELTA} px)"
@@ -324,8 +481,7 @@ fi
 # Repeatability: the same gesture must move a similar amount (the old bug was
 # wildly different distances per swipe).
 adb_ shell input touchscreen swipe 540 1400 540 1000 700
-sleep 3
-shot "$WORKDIR/scroll-again.png"
+settle "$WORKDIR/scroll-again.png" 6 "$WORKDIR/scroll-after.png" "$SCROLL_THRESHOLD" || true
 DELTA2=$(changed "$WORKDIR/scroll-after.png" "$WORKDIR/scroll-again.png")
 RATIO=$(python3 -c "print(abs($DELTA - $DELTA2) / max(1, max($DELTA, $DELTA2)))")
 if (( DELTA2 > SCROLL_THRESHOLD )); then
@@ -338,46 +494,41 @@ python3 -c "import sys; sys.exit(0 if $RATIO < 0.45 else 1)" \
   || fail "scroll distance is unstable: $DELTA vs $DELTA2 px"
 
 # ---------------------------------------------------------------- keyboard checks
-ime_shown() { adb_ shell dumpsys input_method 2>/dev/null | grep -o 'mInputShown=[a-z]*' | head -1; }
-
+shot "$WORKDIR/pre-ime.png"
 keyboard_tap
-sleep 2
-[[ "$(ime_shown)" == "mInputShown=true" ]] && pass "keyboard button raises the IME" \
+wait_for 3 ime_is true && pass "keyboard button raises the IME" \
   || fail "keyboard button did not raise the IME ($(ime_shown))"
 
+# mInputShown flips before the IME window takes key focus: a back sent then
+# reaches the app and pops the terminal. Let the IME finish sliding in.
+# The first show after boot starts a cold IME process: wait for the window
+# itself (it covers ~a third of the screen), not just the flag.
+settle "$WORKDIR/ime-open.png" 6 "$WORKDIR/pre-ime.png" 50000 || true
 adb_ shell input keyevent 4     # back closes it
-sleep 2
-[[ "$(ime_shown)" == "mInputShown=false" ]] && pass "back hides the IME" \
+wait_for 5 ime_is false && pass "back hides the IME" \
   || fail "back did not hide the IME ($(ime_shown))"
 
 # CJK page: the keyboard button must focus the field (typing lands there) or
 # fall back to the shortcut panel with the terminal IME raised. Swipe from the
 # middle of a key: the panel must claim horizontal drags over the buttons.
-HOME_BOUNDS="$(tab_bounds HOME)"
 if [[ -n "$HOME_BOUNDS" ]]; then
   read -r HX HY <<< "$HOME_BOUNDS"
   adb_ shell input swipe "$HX" "$HY" "$((HX - 380))" "$HY" 600
-  sleep 1
-  adb_ shell rm -f /sdcard/cjk.xml >/dev/null 2>&1; adb_ shell uiautomator dump /sdcard/cjk.xml >/dev/null 2>&1 || true
-  adb_ shell cat /sdcard/cjk.xml 2>/dev/null | grep -q 'Type, convert, then send' \
+  # uiautomator waits for the pager to go idle before it dumps.
+  wait_for 6 ui_has 'Type, convert, then send' \
     && pass "a swipe over the keys reaches the CJK field" \
     || fail "CJK field not found after swiping over the keys"
 else
   fail "HOME key not found for the panel swipe"
 fi
 keyboard_tap
-for _ in $(seq 1 20); do
-  [[ "$(ime_shown)" == "mInputShown=true" ]] && break
-  sleep 0.5
-done
-[[ "$(ime_shown)" == "mInputShown=true" ]] && pass "CJK keyboard button raises the IME" \
+wait_for 10 ime_is true && pass "CJK keyboard button raises the IME" \
   || fail "CJK keyboard button did not raise the IME ($(ime_shown))"
 # The field focus lands on the next frame; typing before that can go to the
 # terminal on a slow emulator. Wait for the EditText node itself.
 cjk_focused() {
-  adb_ shell rm -f /sdcard/cjk-focus.xml >/dev/null 2>&1; adb_ shell uiautomator dump /sdcard/cjk-focus.xml >/dev/null 2>&1 || return 1
-  adb_ shell cat /sdcard/cjk-focus.xml 2>/dev/null |
-    python3 -c '
+  refresh_ui
+  printf '%s' "$UI_XML" | python3 -c '
 import re,sys
 x=sys.stdin.read()
 for node in re.findall(r"<node[^>]*>", x):
@@ -385,37 +536,31 @@ for node in re.findall(r"<node[^>]*>", x):
         sys.exit(0)
 sys.exit(1)'
 }
-for _ in $(seq 1 20); do
-  cjk_focused && break
-  sleep 0.5
-done
-if cjk_focused; then
+if wait_for 6 cjk_focused; then
   pass "CJK field holds focus"
   adb_ shell input text "zzz"
-  sleep 2
-  adb_ shell rm -f /sdcard/cjk-typed.xml >/dev/null 2>&1; adb_ shell uiautomator dump /sdcard/cjk-typed.xml >/dev/null 2>&1 || true
-  adb_ shell cat /sdcard/cjk-typed.xml 2>/dev/null | grep -q 'text="zzz"' \
+  wait_for 6 ui_has 'text="zzz"' \
     && pass "CJK keyboard button focuses its field" \
     || fail "typing did not reach the CJK field"
 else
   # The documented fallback: an IME that refuses the field switches back to
   # the shortcut panel and raises the terminal IME. The field is gone then.
-  adb_ shell rm -f /sdcard/cjk-fallback.xml >/dev/null 2>&1; adb_ shell uiautomator dump /sdcard/cjk-fallback.xml >/dev/null 2>&1 || true
-  if adb_ shell cat /sdcard/cjk-fallback.xml 2>/dev/null | grep -qE 'text="ESC"|content-desc="ESC"'; then
+  # cjk_focused just dumped the current tree.
+  if grep -qE 'text="ESC"|content-desc="ESC"' <<<"$UI_XML"; then
     pass "CJK keyboard falls back to the shortcut panel"
   else
     fail "CJK field never took focus and no shortcut panel appeared"
   fi
 fi
+settle "$WORKDIR/cjk-ime-open.png" 4 || true
 adb_ shell input keyevent 4
-sleep 1
-[[ "$(ime_shown)" == "mInputShown=false" ]] && pass "back hides the CJK IME" \
+wait_for 5 ime_is false && pass "back hides the CJK IME" \
   || fail "back did not hide the CJK IME ($(ime_shown))"
 adb_ shell input keyevent 3     # home
-sleep 2
-adb_ shell am start -n "$ACTIVITY" >/dev/null
-sleep 4
-[[ "$(ime_shown)" == "mInputShown=false" ]] && pass "return from background leaves the IME hidden" \
+adb_ shell am start -W -n "$ACTIVITY" >/dev/null
+# A negative check: a replayed summon (focus retries plus the IME's own
+# delay) can land seconds after resume on a slow emulator. Watch for it.
+! wait_for 4 ime_is true && pass "return from background leaves the IME hidden" \
   || fail "keyboard came back by itself ($(ime_shown))"
 
 # ------------------------------------------------------------------- no hijack
@@ -432,59 +577,18 @@ fi
 # ------------------------------------------------ terminal reconnect regression
 # Only the isolated tools/ci.sh run passes a private daemon to kill. Never run
 # this against the developer's live daemon.
-green_prompt() {
-  python3 - "$1" <<'PY'
-import sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGB")
-w, h = im.size
-n = 0
-for y in range(int(h * 0.35), int(h * 0.88), 2):
-    for x in range(0, w, 2):
-        r, g, b = im.getpixel((x, y))
-        if g > r + 20 and g > b + 10:
-            n += 1
-raise SystemExit(0 if n >= 15 else 1)
-PY
-}
-
-# The cursor cell is a solid block: a glyph never fills an 8x8 rectangle.
-# Accept any bright neutral (theme cursor #C0CAF5 or the white default) rather
-# than pinning one theme's exact cursor colour; the shape is the signal.
-cursor_block() {
-  python3 - "$1" <<'PY'
-import sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGB")
-w, h = im.size
-for y in range(int(h * 0.55), int(h * 0.92) - 8, 2):
-    for x in range(0, w - 8, 1):
-        solid = True
-        for yy in range(0, 8, 2):
-            for xx in range(0, 8, 2):
-                r, g, b = im.getpixel((x + xx, y + yy))
-                if not (r >= 170 and g >= 180 and b >= 180):
-                    solid = False
-                    break
-            if not solid:
-                break
-        if solid:
-            raise SystemExit(0)
-raise SystemExit(1)
-PY
-}
-
 if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
       -n "$PRIVATE_SOCK" && -n "$PRIVATE_PORT" && -n "$PRIVATE_PIDFILE" ]]; then
   say "terminal reconnect regression (private daemon only)"
   PANE="$WS:p1"
   # Leave less, fill the viewport, and leave the shell prompt at the bottom.
   api -X POST "$BASE_URL/v1/pane/$PANE/input" -H 'Content-Type: application/json' -d '{"text":"q"}' >/dev/null 2>&1 || true
-  sleep 1
   api -X POST "$BASE_URL/v1/pane/$PANE/input" -H 'Content-Type: application/json' -d '{"text":"seq 1 200\n"}' >/dev/null
-  sleep 3
+  prompt_shown() {
+    settle "$WORKDIR/reconnect-before.png" 2 && green_prompt "$WORKDIR/reconnect-before.png"
+  }
+  wait_for 10 prompt_shown || true
   adb_ logcat -c
-  shot "$WORKDIR/reconnect-before.png"
   if green_prompt "$WORKDIR/reconnect-before.png"; then
     pass "terminal prompt is visible before the reconnect"
   else
@@ -492,7 +596,13 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   fi
 
   kill "$PRIVATE_DAEMON_PID" 2>/dev/null || true
-  sleep 4
+  # The dump doubles as the wait: the row is up once it lists "Reconnecting",
+  # and the frozen frame is captured 80ms after the row appears.
+  if wait_for 12 ui_has "Reconnecting"; then
+    ROW_SEEN=1
+  else
+    ROW_SEEN=0
+  fi
   shot "$WORKDIR/reconnect-frozen.png"
   if green_prompt "$WORKDIR/reconnect-frozen.png"; then
     pass "bottom prompt and cursor survive the reconnect row"
@@ -504,9 +614,7 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   else
     fail "frozen frame caught the cursor blink-off phase"
   fi
-  adb_ shell rm -f /sdcard/reconnect.xml >/dev/null 2>&1
-  adb_ shell uiautomator dump /sdcard/reconnect.xml >/dev/null 2>&1 || true
-  if adb_ shell cat /sdcard/reconnect.xml 2>/dev/null | grep -q "Reconnecting"; then
+  if (( ROW_SEEN )); then
     pass "reconnect row is visible under the tabs"
   else
     fail "reconnect row is missing under the tabs"
@@ -518,19 +626,15 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   fi
 
   # A tab switch during the outage must discard the old pane's frozen frame.
-  TWO_BOUNDS="$(tab_bounds two)"
   if [[ -n "$TWO_BOUNDS" ]]; then
     adb_ shell input tap $TWO_BOUNDS
-    sleep 2
-    shot "$WORKDIR/reconnect-other-tab.png"
+    settle_switch "$WORKDIR/reconnect-other-tab.png" 12 "$WORKDIR/reconnect-frozen.png" 20000 0 999999999 || true
     if green_prompt "$WORKDIR/reconnect-other-tab.png"; then
       fail "frozen frame leaked across the tab switch"
     else
       pass "tab switch discards the previous pane's frozen frame"
     fi
-    ONE_BOUNDS="$(tab_bounds 1)"
-    [[ -n "$ONE_BOUNDS" ]] && adb_ shell input tap $ONE_BOUNDS
-    sleep 2
+    tab_tap "$ONE_BOUNDS" 1
   else
     fail "second tab not found during the reconnect check"
   fi
@@ -546,9 +650,10 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
     sleep 0.2
   done
   if (( RESTARTED )); then
-    sleep 5
-    shot "$WORKDIR/reconnect-restored.png"
-    if green_prompt "$WORKDIR/reconnect-restored.png"; then
+    restored() {
+      settle "$WORKDIR/reconnect-restored.png" 2 && green_prompt "$WORKDIR/reconnect-restored.png"
+    }
+    if wait_for 8 restored; then
       pass "prompt returns after the daemon restart"
     else
       fail "prompt did not return after the daemon restart"
@@ -558,6 +663,20 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   fi
 else
   say "skipping terminal reconnect regression (run via tools/ci.sh for an isolated daemon)"
+fi
+
+# --------------------------------------------------------------- Home -> Terminal
+# Back to Home, then the workspace card opens its terminal again. The private
+# session holds two workspaces, so the card is on screen without scrolling.
+adb_ shell input keyevent 4
+card_shown() { refresh_ui; [[ -n "$(ui_bounds text "$LABEL")" ]]; }
+if wait_for 10 card_shown; then
+  adb_ shell input tap $(ui_bounds text "$LABEL")
+  wait_for 10 ui_has 'content-desc="Terminal keyboard"' \
+    && pass "a Home card tap opens its terminal" \
+    || fail "the Home card tap did not open the terminal"
+else
+  fail "workspace card not found on Home"
 fi
 
 # ------------------------------------------------------------------------- verdict

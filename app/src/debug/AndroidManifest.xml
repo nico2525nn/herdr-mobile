@@ -2,14 +2,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Redundant with main (cleartext allowed there too): kept so debug merges
          identically even if the main flag ever changes. -->
+    <!-- The test entry points are exported for adb only: the shell holds DUMP,
+         third-party apps cannot, so nothing else on a developer phone can
+         drive the debug app (it may point at the live daemon). -->
     <application>
         <activity
             android:name="dev.herdr.mobile.ClipSeedActivity"
-            android:exported="true" />
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
         <!-- tools/ci.sh only: points the debug app at a throwaway daemon and
              restores the developer's saved URL. Debug source set only. -->
         <activity
             android:name="dev.herdr.mobile.DebugDaemonUrlActivity"
-            android:exported="true" />
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <!-- tools/smoke.sh only: opens a pane directly through the
+             notification handoff. Debug source set only. -->
+        <activity
+            android:name="dev.herdr.mobile.DebugOpenTargetActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>
