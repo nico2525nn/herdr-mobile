@@ -30,6 +30,12 @@ Test infrastructure only; no app behaviour change.
   release assembly, lint, JNI, Rust); docs-only changes skip it. The
   API 29/33/37 emulator smokes are one matrix job on manual dispatch, in
   its own concurrency group so a push never cancels it.
+  Dispatch run 47687127142: API 29, 33 and 37 all green (API 37 had failed
+  every run since 11/21 at the Home card scroll). The run before it
+  (47686399458) failed once on API 33: the app's event stream connected,
+  dropped 1.1s later (the settings-load retarget window) and never came
+  back, leaving "No pane selected" with no rails. Not reproduced since; a
+  failed check now also saves logcat (`fail-N.log`) to catch it.
   Per push: ~22 runner-minutes and ~7 min wall -> ~2.5 runner-minutes and
   ~2 min wall; a docs-only push runs nothing.
 
