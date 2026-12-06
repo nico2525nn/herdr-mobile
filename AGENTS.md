@@ -119,10 +119,11 @@ cd daemon && cargo build --release
 ./target/release/herdr-mobile-daemon --bind 127.0.0.1:8765
 ```
 
-Local development is offline-first. CI is online (cold runners have no cache), and
-runs Kotlin/JVM tests, Rust tests, release assembly/lint/JNI/ABI inspection, and
-API 29/33/37 emulator smokes. The API 37 smoke job also runs the
-`terminal-ghostty` connected suite (the scroll-routing regression); other
+Local development is offline-first. CI is online (cold runners have no cache).
+Every push/PR (docs-only changes skip it) runs Kotlin/JVM tests, Rust tests, and
+release assembly/lint/JNI/ABI inspection. The API 29/33/37 emulator smokes run on
+manual dispatch (`gh workflow run CI`); the API 37 job also runs the
+`terminal-ghostty` connected suite (the scroll-routing regression). Other
 instrumented suites are not run, and APKs are not signed.
 
 ## Code Conventions & Common Patterns
@@ -238,7 +239,7 @@ instrumented suites are not run, and APKs are not signed.
 | Rust | inline `#[cfg(test)]` in `daemon/src/**`; `cargo test --release --offline` |
 | Local gate | `tools/check.sh` (JVM + native + JNI + Rust, offline) |
 | Device smoke | `tools/ci.sh` (private Herdr session/daemon, screenshots/uiautomator) |
-| CI | Kotlin/JVM, Rust, API 29/33/37 smoke, release/lint/JNI/32-bit ABI checks |
+| CI | Push/PR: Kotlin/JVM, Rust, release/lint/JNI/32-bit ABI checks; dispatch: API 29/33/37 smoke |
 
 - Use JUnit 4 + `kotlinx-coroutines-test`; set/reset Main dispatcher and advance
   virtual time. Prefer behavior-named tests and observable fake calls/semantics.
@@ -247,7 +248,7 @@ instrumented suites are not run, and APKs are not signed.
 - Coverage is opt-in (`-Pcoverage`/`COVERAGE=1`) with no threshold. Reports land
   under `<module>/build/reports/jacoco/jacocoUnitTestReport/`.
 - Known gaps: no Robolectric usage; `daemon/tests/` is empty; CI runs only the
-  `terminal-ghostty` instrumented suite; `app`'s SSH E2E has real-tailnet defaults.
+  `terminal-ghostty` instrumented suite (dispatch only); `app`'s SSH E2E has real-tailnet defaults.
 - Before calling a task done, run the narrow test, `tools/check.sh`, and the isolated
   smoke for terminal/device-facing changes; then update `CHANGELOG.md`.
 

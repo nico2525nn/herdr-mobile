@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+Test infrastructure only; no app behaviour change.
+
+- `tools/smoke.sh` waits on conditions instead of fixed sleeps: pane scroll
+  rows from the snapshot, IME state, a settled screen (two captures that
+  differ by less than a cursor blink, after moving away from the previous
+  one), the reconnect row in the UI tree. UI dumps go straight to stdout and
+  one dump serves every control the smoke taps. The pane opens through the
+  notification handoff (debug-only `DebugOpenTargetActivity`) instead of
+  scrolling Home for the card, the step that failed on the GitHub API 37
+  runner; the Home card tap is a check of its own at the end (back to Home,
+  tap the card, the terminal is up). A failed check saves the screen and UI
+  tree to the artifacts.
+  A pane switch counts as done only inside the arriving pane's ink range and
+  still one second later (the v2.7.0 hold and attach gap are still screens
+  too); back waits for the IME to finish sliding in (sent on
+  `mInputShown=true` alone, it reached the app and popped the terminal).
+  Measured on the API 37 emulator: smoke 110s -> ~51s, `tools/ci.sh` with a
+  running emulator 144s -> ~55s (25/25, 5 consecutive passes).
+- The debug-only test activities (`ClipSeedActivity`,
+  `DebugDaemonUrlActivity`, `DebugOpenTargetActivity`) require
+  `android.permission.DUMP`: adb's shell holds it, other apps cannot.
+- `tools/ci.sh` polls the private daemon's first snapshot for the anchor
+  workspace: health can answer before the cache is primed (one `none`
+  label failure in ~10 local runs).
+- GitHub CI: push/PR runs the fast gate only (JVM tests without coverage,
+  release assembly, lint, JNI, Rust); docs-only changes skip it. The
+  API 29/33/37 emulator smokes are one matrix job on manual dispatch, in
+  its own concurrency group so a push never cancels it.
+  Per push: ~22 runner-minutes and ~7 min wall -> ~2.5 runner-minutes and
+  ~2 min wall; a docs-only push runs nothing.
+
 ## 2.7.0 — 2026-12-05
 
 Motion release. No terminal protocol, scroll, IME, connection or

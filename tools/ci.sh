@@ -731,8 +731,16 @@ if (( ! READY )); then
   die "daemon startup failed"
 fi
 info "private daemon healthy, herdr connected"
-PRIVATE_LABELS="$(daemon_json "$PRIVATE_URL" /v1/snapshot 2>/dev/null |
-  python3 -c 'import json,sys; print(",".join(sorted(w.get("label", "") for w in json.load(sys.stdin).get("workspaces", []))))' 2>/dev/null || true)"
+# Health only proves the socket is up: the first snapshot can still be the
+# empty pre-prime cache (seen once in ~10 local runs). Poll briefly instead of
+# failing a healthy run.
+PRIVATE_LABELS=""
+for _ in $(seq 1 50); do
+  PRIVATE_LABELS="$(daemon_json "$PRIVATE_URL" /v1/snapshot 2>/dev/null |
+    python3 -c 'import json,sys; print(",".join(sorted(w.get("label", "") for w in json.load(sys.stdin).get("workspaces", []))))' 2>/dev/null || true)"
+  [[ "$PRIVATE_LABELS" == "ci-anchor" ]] && break
+  sleep 0.1
+done
 [[ "$PRIVATE_LABELS" == "ci-anchor" ]] ||
   die "private daemon is not serving the private session (workspace labels: '${PRIVATE_LABELS:-none}', expected 'ci-anchor')"
 
