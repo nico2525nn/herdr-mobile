@@ -71,6 +71,7 @@ fail()  {
   FAIL_N=$((FAIL_N + 1))
   adb_ exec-out screencap -p > "$WORKDIR/fail-$FAIL_N.png" 2>/dev/null || true
   ui_dump > "$WORKDIR/fail-$FAIL_N.xml" 2>/dev/null || true
+  adb_ logcat -d -t 4000 > "$WORKDIR/fail-$FAIL_N.log" 2>/dev/null || true
   cp -f "$WORKDIR/fail-$FAIL_N".* "$ARTIFACTS"/ 2>/dev/null || true
 }
 
