@@ -1,8 +1,22 @@
 # Changelog
 
-## Unreleased
+## 2.7.1 — 2026-12-11
 
-Test infrastructure only; no app behaviour change.
+Terminal engine update; test infrastructure.
+
+- libghostty-vt 1.0.2 -> 1.1.0, the engine Rex 1.0.2 embeds. Rebuilt the four
+  Android ABIs offline from the minisign-verified 1.1.0 source and deps
+  tarballs (Zig 0.17.1, ReleaseFast, baseline CPU). The 1.1.0 header changes
+  are additive (win32 input mode, two terminal data keys); no JNI or wrapper
+  change. Rex snapshot compatibility, measured with a host build against a
+  private Rex 1.0.2-preview.3 server: a 5000-line scrollback snapshot decodes
+  to 4978 history rows and replays to the same screen; an alternate-screen
+  (`less`) snapshot keeps both screens. Verified: `tools/check.sh`, lint,
+  connected Home 5 / Settings 3 / Terminal 20 / terminal-ghostty 7 (0
+  failures) on the API 37 HerdrTest AVD; `tools/ci.sh` there 24 passed, 1
+  failed ("typing did not reach the CJK field", Gboard): the same build with
+  the 1.0.2 libraries swapped back fails the same check the same way, so it is
+  the AVD's IME, not the engine. The live session stayed unchanged.
 
 - `tools/smoke.sh` waits on conditions instead of fixed sleeps: pane scroll
   rows from the snapshot, IME state, a settled screen (two captures that

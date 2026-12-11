@@ -48,7 +48,7 @@ core-designsystem/   M3 Expressive theme, Herdr palette, status tokens, shared c
 feature-home/        semantic overview: workspace cards, peer tab chips
 feature-terminal/    rails + terminal surface + extra-keys/CJK bottom panel
 feature-settings/    segmented settings (appearance/connection/terminal/notifications)
-terminal-ghostty/    libghostty-vt 1.0.2 JNI, Android view/session, key + scroll handling
+terminal-ghostty/    libghostty-vt 1.1.0 JNI, Android view/session, key + scroll handling
 connection-ssh/      JSch tunnel provider (key auth, host-key verification, port forward)
 connection-direct/   tailnet/LAN direct provider
 notifications/       channels + semantic filters + deep-link intents

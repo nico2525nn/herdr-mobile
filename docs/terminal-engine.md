@@ -1,6 +1,6 @@
-# Terminal engine (libghostty-vt 1.0.2)
+# Terminal engine (libghostty-vt 1.1.0)
 
-The terminal is **libghostty-vt 1.0.2**, the same VT engine Herdr runs on the
+The terminal is **libghostty-vt 1.1.0**, the VT engine Rex 1.0.2 embeds on the
 server. The Android view, session, theme and selection code is the vendored MIT
 library `SagerNet/libghostty-android`, ported to the 1.0 C API
 (`terminal-ghostty/`).
@@ -103,11 +103,23 @@ late, and the terminal flashed empty on every switch.
 ## Vendor + upgrade notes
 
 - `terminal-ghostty/vendor/include` + `vendor/<abi>/libghostty-vt.a` are built
-  from the **release tarball** `libghostty-vt-1.0.2.tar.gz` with Zig 0.17:
-  `zig build -Doptimize=ReleaseFast -Dtarget=<abi>-linux-android -Dcpu=baseline`
+  from the **release tarball** `libghostty-vt-1.1.0.tar.gz` (minisign-verified
+  against Ghostty's published key, as is `libghostty-vt-1.1.0-deps.tar.gz`) with
+  Zig 0.17.1, offline, each target in a fresh empty `ZIG_GLOBAL_CACHE_DIR`:
+  `zig build --system ../libghostty-vt-1.1.0-deps -Doptimize=ReleaseFast -Dtarget=<abi>-linux-android -Dcpu=baseline`
+  (`vendor/include` is the tarball's `include/`, which also carries `ghostty.h`
+  and `module.modulemap`)
   (the four targets are `aarch64-linux-android`, `arm-linux-androideabi`,
   `x86-linux-android`, `x86_64-linux-android`). Android requires 16 KB page
   alignment; CMake passes `-Wl,-z,max-page-size=16384`.
+- 1.1.0 is additive for this client: win32 input mode (`GHOSTTY_MODE_WIN32_INPUT`,
+  `GhosttyKeyEventWin32`, `GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT`) and two terminal
+  data keys (`MOUSE_SHIFT_CAPTURE`, `MODIFY_OTHER_KEYS_STATE_2`). No JNI or
+  wrapper change. It decodes Rex 1.0.2-preview.3 terminal snapshots (`GHOSTSNP`,
+  the first payload of `/api/data` `rex.data.terminal.v1`): measured on a host
+  build, a 5000-line shell decodes with 4978 primary history rows and the live
+  VT tail replays to the same screen; with `less` running, the alternate screen
+  and 4979 primary history rows both survive.
 - 1.0.2 is an ABI-compatible patch. Header changes cover the mouse encoder's
   last-cell tracking and grapheme width; the library fixes IL/DL soft wraps,
   semantic prompt marks with margins, Kitty Unicode placeholders, and snapshot
