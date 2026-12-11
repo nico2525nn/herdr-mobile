@@ -4,10 +4,10 @@ This APK includes the following statically linked or bundled third-party
 software. The full license texts are in the files named below, relative to
 this directory.
 
-1. libghostty-vt 1.0.2
+1. libghostty-vt 1.1.0
    Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
    License: MIT
-   Source: https://github.com/ghostty-org/ghostty (tag vt-1.0.2)
+   Source: https://github.com/ghostty-org/ghostty (tag vt-1.1.0)
    Text: libghostty-vt/LICENSE.txt
    Dependency manifest: libghostty-vt/third-party.json
 
