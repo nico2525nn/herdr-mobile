@@ -1,0 +1,5 @@
+# rename_session_close_session
+- Done (ok): [A] hello(api_revision 41) + session.bootstrap(event_scope=all, attach_session_ids=[]) | session.create {"label":"fx-session-a","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"cwd":"/"}}}}]} | session.attach session:01a26511-36a9-706f-ba93-24d3e9936ad3 | data.connect(block block:01a26511-36a9-71a6-850c-0ee4a3515547) -> GET /api/data, HELLO(ticket), WELCOME | session.set_label label=fx-session-renamed | session.destroy
+- Exact bytes/commands: see the Done line; wire JSON is in rename_session_close_session.control.jsonl
+- Expected: session_label_changed, session_view_changed, session_destroyed; data socket closes with 4000 block closed
+- Observed: rename_session_close_session.control.jsonl: session_created x1, block_event:process_changed x2, client_connected x1, session_label_changed x1, session_view_changed x2, client_disconnected x1, block_closed x1, session_destroyed x1 || data close after destroy: code=4000 reason='block closed' || rename_session_close_session.data.bin=1486 bytes, rex1 APC types=['resize']

@@ -107,6 +107,12 @@ interface TerminalConnection {
     suspend fun release()
 
     /**
+     * Rex: ask for a snapshot with at least [rows] history rows. It replaces
+     * the terminal in place, at the live stream position (no reattach).
+     */
+    suspend fun requestHistory(rows: Int) {}
+
+    /**
      * Drop the replay cache once the live consumer has drained it. The cache
      * exists only for the attach race (prelude before the pump subscribes);
      * afterwards it would pin history frames for the session's lifetime.
@@ -130,6 +136,18 @@ sealed interface TerminalInbound {
         val prelude: Boolean = false,
     ) : TerminalInbound
     data class Bytes(val data: ByteArray) : TerminalInbound
+
+    /**
+     * Rex: a Ghostty snapshot that replaces the terminal's whole state; the
+     * [Bytes] after it continue from exactly that state.
+     */
+    class Snapshot(val data: ByteArray, val historyRows: Int) : TerminalInbound
+
+    /**
+     * Rex: the block's real grid. The engine must use it, whatever size the
+     * view would like; [owner] says whether this phone's size is the one applied.
+     */
+    data class RemoteSize(val cols: Int, val rows: Int, val owner: Boolean) : TerminalInbound
     data class Closed(val reason: String) : TerminalInbound
     data class Failed(val code: String, val message: String) : TerminalInbound
 }
@@ -146,6 +164,8 @@ class TerminalSocket(
     private val rows: Int,
     private val takeover: Boolean,
     private val scope: CoroutineScope,
+    /** Rex: history rows in the first snapshot. */
+    private val historyRows: Int = DEFAULT_REX_HISTORY_ROWS,
     /**
      * Viewport to hand back to Herdr when this socket goes away. Null disables the
      * restore; the pane then keeps whatever grid the phone last set.
@@ -211,6 +231,12 @@ class TerminalSocket(
             }
             // No token in the query: Authorization header carries it. Query
             // strings land in proxies/logs/crash reports.
+            if (endpoint.backendMode == BackendMode.REX) {
+                // This client reads Ghostty snapshots; the daemon refuses to
+                // stream a Rex pane to one that does not say so.
+                put("prelude", "snapshot")
+                put("history", historyRows.toString())
+            }
         }
         val request = Request.Builder()
             .url(endpoint.wsUrl("/v1/terminal/$paneId", query))
@@ -399,7 +425,8 @@ class TerminalSocket(
     }
 
     override suspend fun scrollRemote(lines: Int, allowPageKey: Boolean, unit: String) {
-        if (lines == 0) return
+        // Rex panes scroll locally; wheel reaches programs as mouse input.
+        if (lines == 0 || endpoint.backendMode == BackendMode.REX) return
         // Sign matches view scrollRows: positive = finger up = toward live =
         // direction down; negative = toward older = direction up. Core cannot
         // distinguish shell input from host scrollback, so only send its
@@ -434,7 +461,15 @@ class TerminalSocket(
         enqueue(OutboundFrame.Text(record))
     }
 
+    override suspend fun requestHistory(rows: Int) {
+        if (endpoint.backendMode != BackendMode.REX || rows <= 0) return
+        enqueue(OutboundFrame.Text("""{"type":"history","rows":$rows}"""))
+    }
+
     private val released = AtomicBoolean(false)
+
+    /** OkHttp delivers messages on one thread, in order: no lock needed. */
+    private var pendingSnapshot: RexRecord.SnapshotHeader? = null
 
     override fun clearReplayCache() {
         _inbound.resetReplayCache()
@@ -485,16 +520,40 @@ class TerminalSocket(
         }
     }
 
+    public companion object {
+        /** Rex: history rows in the first snapshot (tens of KB on a phone link). */
+        public const val DEFAULT_REX_HISTORY_ROWS: Int = 2_000
+    }
+
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             open.set(true)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            val snapshot = pendingSnapshot
+            if (snapshot != null) {
+                pendingSnapshot = null
+                emit(TerminalInbound.Snapshot(bytes.toByteArray(), snapshot.historyRows))
+                return
+            }
             emit(TerminalInbound.Bytes(bytes.toByteArray()))
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (endpoint.backendMode == BackendMode.REX) {
+                when (val record = parseRexRecord(text)) {
+                    is RexRecord.SnapshotHeader -> {
+                        pendingSnapshot = record
+                        return
+                    }
+                    is RexRecord.Size -> {
+                        emit(TerminalInbound.RemoteSize(record.cols, record.rows, record.owner))
+                        return
+                    }
+                    null -> Unit
+                }
+            }
             // Pure parse: malformed / unknown records are ignored (stay attached).
             val transition = parseTerminalControl(
                 text = text,

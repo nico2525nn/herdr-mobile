@@ -1,0 +1,5 @@
+# vim_alt_screen
+- Done (ok): [A] hello(api_revision 41) + session.bootstrap(event_scope=all, attach_session_ids=[]) | session.create {"label":"fx-vim","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"cwd":"/"}}}}]} | session.attach session:01a26514-8e4c-74b2-8033-9393861491f0 | data.connect(block block:01a26514-8e4c-765f-b523-6dea08dcb04e) -> GET /api/data, HELLO(ticket), WELCOME | write "vim.tiny -u NONE\n" -> {'bytes_written': 17} | write "ihello vim fixture\u001b" -> {'bytes_written': 19} | write ":q!\r" -> {'bytes_written': 4}
+- Exact bytes/commands: see the Done line; wire JSON is in vim_alt_screen.control.jsonl
+- Expected: alternate screen entered, text 'hello vim fixture' inserted, :q! leaves the alternate screen
+- Observed: vim_alt_screen.control.jsonl: session_created x1, block_event:process_changed x4, client_connected x1, client_disconnected x1, session_view_changed x1, block_closed x1, session_destroyed x1 || vim_alt_screen.data.open.bin (vim started)=4358 bytes || vim_alt_screen.data.bin=5378 bytes, rex1 APC types=['resize']

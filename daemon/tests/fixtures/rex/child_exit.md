@@ -1,0 +1,5 @@
+# child_exit
+- Done (ok): [A] hello(api_revision 41) + session.bootstrap(event_scope=all, attach_session_ids=[]) | session.create {"label":"fx-child-exit","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"cwd":"/"}}}}]} | session.attach session:01a26511-bc13-71a8-b33a-441c7c233383 | data.connect(block block:01a26511-bc13-733a-bd2a-8a80bea21f38) -> GET /api/data, HELLO(ticket), WELCOME | write "exit 3\n" -> {'bytes_written': 7}
+- Exact bytes/commands: see the Done line; wire JSON is in child_exit.control.jsonl
+- Expected: child_exited event with exit_code 3; data stream carries a child_exited rex1 APC
+- Observed: child_exit.control.jsonl: session_created x1, block_event:process_changed x2, client_connected x1, block_event:child_exited x1, window_closed x1, active_window_changed x1, session_view_changed x1, block_closed x1, client_disconnected x1, session_destroyed x1 || child_exit.data.bin=1777 bytes, rex1 APC types=['resize', 'child_exited'] || data close after exit: code=4000 reason='block closed'

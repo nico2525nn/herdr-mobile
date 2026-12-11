@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 
 /**
@@ -23,6 +24,9 @@ class ConnectionTerminalBackend(
 ) {
 
     private val inner: TerminalConnection = connection
+
+    /** Rex panes: snapshots, a remote grid, local scrolling. */
+    val isRex: Boolean get() = inner.backendMode == dev.herdr.mobile.core.model.BackendMode.REX
 
     val state: StateFlow<BackendState> = connection.state
         .map { s ->
@@ -45,6 +49,21 @@ class ConnectionTerminalBackend(
     val bytes: Flow<ByteArray> =
         inner.inbound.filterIsInstance<TerminalInbound.Bytes>().map { it.data }
 
+    /**
+     * Everything the engine consumes, in stream order: output bytes, and on
+     * Rex panes the snapshots that replace the terminal and the real grid.
+     */
+    val frames: Flow<EngineFrame> = inner.inbound.mapNotNull { inbound ->
+        when (inbound) {
+            is TerminalInbound.Bytes -> EngineFrame.Output(inbound.data)
+            is TerminalInbound.Snapshot -> EngineFrame.Snapshot(inbound.data, inbound.historyRows)
+            is TerminalInbound.RemoteSize -> EngineFrame.Grid(inbound.cols, inbound.rows, inbound.owner)
+            else -> null
+        }
+    }
+
+    suspend fun requestHistory(rows: Int) = inner.requestHistory(rows)
+
     fun clearReplayCache() = inner.clearReplayCache()
 
     suspend fun send(data: ByteArray) = inner.send(data)
@@ -59,4 +78,11 @@ class ConnectionTerminalBackend(
     suspend fun scrollHostTo(offsetFromBottom: Long) =
         inner.scrollHostTo(offsetFromBottom)
     suspend fun release() = inner.release()
+}
+
+/** What the terminal engine consumes from a backend, in stream order. */
+sealed interface EngineFrame {
+    class Output(val data: ByteArray) : EngineFrame
+    class Snapshot(val data: ByteArray, val historyRows: Int) : EngineFrame
+    data class Grid(val cols: Int, val rows: Int, val owner: Boolean) : EngineFrame
 }

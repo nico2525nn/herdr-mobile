@@ -221,13 +221,18 @@ internal fun TerminalSurface(
         state.pane?.scroll,
         state.pane?.agent,
         state.pane?.hostScrollable,
-    ) { scrollRoutingFor(settings.scrollMode, state.pane) }
+    ) {
+        // Rex streams the program's real modes: the engine itself knows
+        // whether the app tracks the mouse or uses alternate scroll, so
+        // scrolling is decided by modes, never by an agent table.
+        if (backend.isRex) ScrollRouting.AUTO else scrollRoutingFor(settings.scrollMode, state.pane)
+    }
     LaunchedEffect(controller, routing, state.pane?.agent, state.pane?.wheelRowsPerEvent) {
         controller.view.scrollRouting = routing
         // Raw SGR wheel bytes are typed input. An explicit "Mouse wheel"
         // mode must not make a shell echo them; only verified wheel agents
         // or apps that enabled mouse tracking may take this path.
-        controller.view.allowRawWheel =
+        controller.view.allowRawWheel = !backend.isRex &&
             dev.herdr.mobile.core.model.AgentMatrix.useWheelScroll(state.pane?.agent)
         controller.view.wheelRowsPerEvent =
             state.pane?.wheelRowsPerEvent?.toFloat()
@@ -266,12 +271,26 @@ internal fun TerminalSurface(
     // the old pane on screen until then, and a view that never painted has
     // nothing worth capturing when it leaves.
     val painted = remember(controller) { booleanArrayOf(false) }
+    val history = remember(backend) { RexHistoryLadder() }
     val currentOnPainted = rememberUpdatedState(onPainted)
     LaunchedEffect(backend, controller) {
         kotlinx.coroutines.coroutineScope {
             var fed = false
-            backend.bytes.collect { data ->
-                controller.feed(data)
+            backend.frames.collect { frame ->
+                when (frame) {
+                    is EngineFrame.Output -> controller.feed(frame.data)
+                    is EngineFrame.Grid -> {
+                        controller.applyRemoteGrid(frame.cols, frame.rows)
+                        return@collect
+                    }
+                    is EngineFrame.Snapshot -> {
+                        if (!controller.replaceWithSnapshot(frame.data)) {
+                            android.util.Log.w("HerdrRex", "snapshot did not decode (${frame.data.size} bytes)")
+                            return@collect
+                        }
+                        history.received(frame.historyRows)
+                    }
+                }
                 if (!fed) {
                     fed = true
                     // Engine output is posted to the main thread and drawn on
@@ -284,6 +303,16 @@ internal fun TerminalSurface(
                     }
                 }
             }
+        }
+    }
+    // Rex: scrolling to the top of the local history asks the daemon for a
+    // bigger snapshot (2k -> 8k -> 32k rows -> everything); it replaces the
+    // terminal at the live position, keeping the viewport's distance from
+    // the bottom.
+    LaunchedEffect(controller, backend) {
+        if (!backend.isRex) return@LaunchedEffect
+        controller.view.onHistoryTop = {
+            history.next()?.let { rows -> viewModel.requestHistory(backend, rows) }
         }
     }
     // The replay cache exists for the attach race; dropping it on the very

@@ -328,6 +328,7 @@ dependencies = [
  "sha2",
  "time",
  "tokio",
+ "tokio-tungstenite",
  "tokio-util",
  "tower-http",
  "tracing",

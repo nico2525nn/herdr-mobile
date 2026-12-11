@@ -70,7 +70,7 @@ internal fun LazyListScope.settingsConnectionSection(
             )
             EnumRow(
                 headline = "Backend",
-                supporting = "Choose Herdr TUI or Herdr app (core) for this connection",
+                supporting = "Herdr TUI, Herdr app (core) or Rex for this connection",
                 value = backendMode.displayName,
                 options = BackendMode.entries.map { it to it.displayName },
                 onSelect = { viewModel.setBackendMode(it) },

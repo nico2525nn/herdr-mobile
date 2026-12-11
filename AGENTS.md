@@ -10,6 +10,9 @@ pane.
 
 **Non-negotiables**
 
+- **Never touch the user's live Rex server** (`rex.service`, the socket under
+  `$XDG_RUNTIME_DIR/rex`). Test against a private `rex server run
+  --restore=false` with temp HOME/XDG dirs and pass `--rex-socket`.
 - **Never touch the user's live Herdr session.** Tests create workspaces with
   `{"focus": false}` and close them. Use `tools/ci.sh`, never `tools/smoke.sh`
   directly against the default daemon.
@@ -36,6 +39,8 @@ Compose UI (Home / Terminal / Settings)
            -> Rust daemon (axum)
               -> TUI backend: Herdr NDJSON socket + `herdr terminal session control`
               -> core backend: herdr-core JSON-RPC / framed socket
+              -> rex backend (beta): Rex control WS + data stream,
+                 daemon-side libghostty mirror, snapshot prelude
 ```
 
 - `MainActivity` -> `HerdrApp` -> `AppContainer` owns the singleton
@@ -78,7 +83,7 @@ Compose UI (Home / Terminal / Settings)
 | `notifications/` | Channels, semantic filters, stable IDs, deep-link intents |
 | `testing/` | Shared test-only fakes; never imported by production code |
 | `baselineprofile/` | Macrobenchmark generator for the committed startup profile |
-| `daemon/` | Rust bridge: `api.rs`, `cache.rs`, `events.rs`, `terminal.rs`, `herdr/`, `herdrcore/` |
+| `daemon/` | Rust bridge: `api.rs`, `cache.rs`, `events.rs`, `terminal.rs`, `herdr/`, `herdrcore/`, `rex/`, `ghostty.rs` (FFI to the vendored static libghostty-vt in `daemon/vendor/`) |
 | `tools/` | Check, isolated smoke, agent matrix, daemon package/deploy, JNI check |
 | `docs/` | Terminal-engine and SSH protocol notes; `CHANGELOG.md` records regressions |
 
@@ -157,7 +162,12 @@ instrumented suites are not run, and APKs are not signed.
   `broadcast` for frames/events, `Notify` for teardown.
 - `EventBus` is the single sequencer: allocation, cursor, broadcast and snapshot
   stamping happen under one mutex. Do not mint/broadcast synthetic `seq` values
-  elsewhere.
+  elsewhere. The Rex backend has its own stream: `RexBackend::publish` and
+  `subscribe_with_cursor` share the hub mutex the same way.
+- Rex terminal bridge: the mirror is always fed; the decision to forward or to
+  re-cut a snapshot (`encode_trimmed`) is made under the same lock. A full phone
+  queue switches to a re-cut that keeps the history rows the phone last asked
+  for. Rex panes scroll locally; `scroll`/`host_scroll` are ignored.
 - Keep decision logic in pure modules (`scroll_policy.rs`, reducer/agent matrix)
   and side effects thin. All TUI/core event and JSON shapes need tests.
 - Do not block the Tokio runtime on filesystem/network I/O; use timeouts and
@@ -202,6 +212,8 @@ instrumented suites are not run, and APKs are not signed.
 | `daemon/src/terminal.rs` | Per-pane sessions, prelude, bridge lifecycle, scroll/input |
 | `daemon/src/herdr/terminal.rs` | NDJSON child protocol with Herdr |
 | `daemon/src/herdrcore/` | Core JSON-RPC/framed protocol |
+| `daemon/src/rex/` | Rex control connection, data stream/APC splitter, hub state, terminal bridge |
+| `docs/rex-backend-design.md` | Rex backend design, spikes and measurements |
 | `docs/terminal-engine.md` | Authoritative engine/attach/scroll/read-ack notes |
 | `CHANGELOG.md` | Historical bug classes and verification evidence |
 | `tools/ci.sh` | Only safe on-device smoke entry point |

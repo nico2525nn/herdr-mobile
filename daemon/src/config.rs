@@ -10,6 +10,7 @@ pub struct Config {
     pub herdr_socket: String,
     pub herdr_bin: String,
     pub core_socket: String,
+    pub rex_socket: String,
     pub print_token: bool,
 }
 
@@ -18,6 +19,7 @@ pub enum Backend {
     #[default]
     Tui,
     Core,
+    Rex,
 }
 
 impl Backend {
@@ -25,6 +27,7 @@ impl Backend {
         match value {
             "tui" => Some(Self::Tui),
             "core" => Some(Self::Core),
+            "rex" => Some(Self::Rex),
             _ => None,
         }
     }
@@ -33,6 +36,7 @@ impl Backend {
         match self {
             Self::Tui => "tui",
             Self::Core => "core",
+            Self::Rex => "rex",
         }
     }
 }
@@ -46,6 +50,7 @@ impl Config {
         let mut herdr_socket: Option<String> = None;
         let mut herdr_bin: Option<String> = None;
         let mut core_socket: Option<String> = None;
+        let mut rex_socket: Option<String> = None;
         let mut print_token = false;
 
         let mut args = args.into_iter().peekable();
@@ -60,10 +65,13 @@ impl Config {
                 }
                 "--backend" => {
                     let value = args.next().ok_or_else(|| arg_err("--backend needs a value"))?;
-                    backend = Some(Backend::from_wire(&value).ok_or_else(|| arg_err("--backend must be tui or core"))?);
+                    backend = Some(Backend::from_wire(&value).ok_or_else(|| arg_err("--backend must be tui, core or rex"))?);
                 }
                 "--core-socket" => {
                     core_socket = Some(args.next().ok_or_else(|| arg_err("--core-socket needs a value"))?);
+                }
+                "--rex-socket" => {
+                    rex_socket = Some(args.next().ok_or_else(|| arg_err("--rex-socket needs a value"))?);
                 }
                 "--herdr-socket" => {
                     herdr_socket = Some(args.next().ok_or_else(|| arg_err("--herdr-socket needs a value"))?);
@@ -92,7 +100,7 @@ impl Config {
             Some(backend) => backend,
             None => match std::env::var("HERDR_MOBILE_BACKEND") {
                 Ok(value) => Backend::from_wire(&value)
-                    .ok_or_else(|| arg_err("HERDR_MOBILE_BACKEND must be tui or core"))?,
+                    .ok_or_else(|| arg_err("HERDR_MOBILE_BACKEND must be tui, core or rex"))?,
                 Err(_) => Backend::Tui,
             },
         };
@@ -114,6 +122,9 @@ impl Config {
             herdr_socket,
             herdr_bin: herdr_bin.unwrap_or_else(|| "herdr".to_string()),
             core_socket,
+            rex_socket: rex_socket
+                .or_else(|| std::env::var("HERDR_MOBILE_REX_SOCKET").ok())
+                .unwrap_or_else(crate::rex::conn::default_socket),
             print_token,
         })
     }
@@ -153,8 +164,9 @@ fn help_text() -> &'static str {
        --bind <ADDR>         Bind address, default 127.0.0.1:8765\n\
        --allow-remote-bind   Permit a non-loopback bind address\n\
        --token <TOKEN>       Bearer token (falls back to HERDR_MOBILE_TOKEN)\n\
-       --backend <NAME>      Default backend: tui or core (env: HERDR_MOBILE_BACKEND; default: tui)\n\
+       --backend <NAME>      Default backend: tui, core or rex (env: HERDR_MOBILE_BACKEND; default: tui)\n\
        --core-socket <PATH>  herdr-core Unix socket (env: HERDR_CORE_SOCKET, then HC_TERMINAL_SOCKET)\n\
+       --rex-socket <PATH>   Rex server Unix socket (env: HERDR_MOBILE_REX_SOCKET; default: the user's personal server)\n\
        --herdr-socket <PATH> Herdr Unix socket (falls back to $HERDR_SOCKET_PATH,\n\
                              then ~/.config/herdr/herdr.sock)\n\
        --herdr-bin <PATH>    Herdr CLI used for terminal attach (default: herdr on PATH)\n\
@@ -200,7 +212,14 @@ mod tests {
     #[test]
     fn rejects_invalid_backend() {
         let err = Config::parse(["--backend".to_string(), "other".to_string()]).unwrap_err();
-        assert!(err.to_string().contains("tui or core"));
+        assert!(err.to_string().contains("tui, core or rex"));
+    }
+
+    #[test]
+    fn rex_backend_and_socket() {
+        let cfg = Config::parse(["--backend".to_string(), "rex".to_string(), "--rex-socket".to_string(), "/x/rex.sock".to_string()]).unwrap();
+        assert_eq!(cfg.backend, Backend::Rex);
+        assert_eq!(cfg.rex_socket, "/x/rex.sock");
     }
 
     #[test]

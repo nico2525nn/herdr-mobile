@@ -1,0 +1,5 @@
+# title_and_pwd
+- Done (ok): [A] hello(api_revision 41) + session.bootstrap(event_scope=all, attach_session_ids=[]) | session.create {"label":"fx-title-pwd","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"cwd":"/"}}}}]} | session.attach session:01a26512-23a6-7e87-9955-3c877f28d0f9 | data.connect(block block:01a26512-23a6-7fbb-9d20-c32e1b781ad4) -> GET /api/data, HELLO(ticket), WELCOME | write "printf '\\e]2;fixture-title\\e\\\\'\n" -> {'bytes_written': 32} | write "cd /tmp\n" -> {'bytes_written': 8} | write "printf '\\e]7;file:///tmp\\e\\\\'\n" -> {'bytes_written': 30}
+- Exact bytes/commands: see the Done line; wire JSON is in title_and_pwd.control.jsonl
+- Expected: title_changed 'fixture-title'; pwd_changed after OSC 7 (cd alone only if the shell emits OSC 7)
+- Observed: title_and_pwd.control.jsonl: session_created x1, block_event:process_changed x3, client_connected x1, block_event:title_changed x1, block_event:pwd_changed x1, client_disconnected x1, session_view_changed x1, block_closed x1, session_destroyed x1 || title_and_pwd.data.bin=3031 bytes, rex1 APC types=['resize']

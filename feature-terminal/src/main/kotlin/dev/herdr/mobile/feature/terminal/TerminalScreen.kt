@@ -289,275 +289,277 @@ private fun TerminalScreenContent(
     val safeInsets = WindowInsets.safeDrawing
     val imeInsetPx = WindowInsets.ime.getBottom(screenDensity)
     val insetBottom = maxOf(imeInsetPx, safeInsets.getBottom(screenDensity))
-    Column(
-        modifier = modifier.fillMaxSize()
-            .windowInsetsPadding(
-                WindowInsets(
-                    left = safeInsets.getLeft(screenDensity, layoutDirection),
-                    top = safeInsets.getTop(screenDensity),
-                    right = safeInsets.getRight(screenDensity, layoutDirection),
-                    bottom = insetBottom,
+    val terminalFailure = state.statusMessage is UiMessage.AttachFailed ||
+        state.statusMessage is UiMessage.ReconnectTimedOut ||
+        state.statusMessage is UiMessage.StreamChanged
+    val detached = backendState as? BackendState.Detached
+    val busyLink = state.connection == ConnectionState.CONNECTING ||
+        state.connection == ConnectionState.RECONNECTING
+    val elapsed = rememberElapsedSeconds(busyLink && state.backend != null)
+    val linkStatus = terminalLinkStatus(
+        connection = state.connection,
+        stale = state.stale,
+        failure = state.statusMessage,
+        detachedReason = detached?.reason,
+        elapsedSeconds = elapsed,
+        hasBackend = state.backend != null,
+    )
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize()
+                .windowInsetsPadding(
+                    WindowInsets(
+                        left = safeInsets.getLeft(screenDensity, layoutDirection),
+                        top = safeInsets.getTop(screenDensity),
+                        right = safeInsets.getRight(screenDensity, layoutDirection),
+                        bottom = insetBottom,
+                    ),
                 ),
-            ),
-    ) {
-        WorkspaceRail(
-            state = state,
-            onNavigateHome = onNavigateHome,
-            onSelectWorkspace = { workspaceId ->
-                val snapshot = state.snapshot ?: return@WorkspaceRail
-                val workspace = snapshot.workspace(workspaceId) ?: return@WorkspaceRail
-                val tab = workspace.tabs.firstOrNull { it.id == workspace.activeTabId }
-                    ?: workspace.tabs.firstOrNull()
-                    ?: return@WorkspaceRail
-                val pane = tab.activePane ?: return@WorkspaceRail
-                viewModel.openTarget(TerminalTarget(workspaceId, tab.id, pane.id))
-            },
-            onMoveWorkspace = { workspaceId, to ->
-                viewModel.moveWorkspace(workspaceId, to, state.targetGeneration)
-            },
-            onWorkspaceLongPress = { workspaceId, label ->
-                workspaceMenu = WorkspaceMenuTarget(workspaceId, label, state.targetGeneration)
-            },
-            menuTarget = workspaceMenu,
-            onDismissMenu = { workspaceMenu = null },
-            onRenameMenu = {
-                workspaceRenameTarget = it
-                workspaceMenu = null
-            },
-            onCloseMenu = {
-                workspaceCloseTarget = it
-                workspaceMenu = null
-            },
-            resetKey = state.reorderReset,
-        )
-        TabRail(
-            state = state,
-            onSelectTab = { workspaceId, tabId -> viewModel.openTab(workspaceId, tabId) },
-            onSummonKeyboard = { keyboardShowRequest++ },
-            onAddTab = {
-                val workspaceId = state.target?.workspaceId ?: return@TabRail
-                viewModel.createTab(workspaceId, label = null, state.targetGeneration)
-            },
-            onTabLongPress = { workspaceId, tabId, label ->
-                tabMenu = TabMenuTarget(workspaceId, tabId, label, state.targetGeneration)
-            },
-            menuTarget = tabMenu,
-            onDismissMenu = { tabMenu = null },
-            onRenameMenu = {
-                renameTarget = it
-                tabMenu = null
-            },
-            onCloseMenu = {
-                viewModel.closeTab(it.workspaceId, it.tabId, it.targetGeneration)
-                tabMenu = null
-            },
-            onMoveTab = { tabId, to ->
-                val workspaceId = state.target?.workspaceId ?: return@TabRail
-                viewModel.moveTab(workspaceId, tabId, to, state.targetGeneration)
-            },
-            resetKey = state.reorderReset,
-        )
-        // A tab can hold several Herdr panes; the tab rail always opens the
-        // active one, so this is the only way to reach the others.
-        state.tab?.takeIf { it.panes.size > 1 }?.let { tab ->
-            val workspaceId = state.target?.workspaceId
-            if (workspaceId != null) {
-                PaneRail(
-                    panes = tab.panes,
-                    activePaneId = state.target?.paneId,
-                    onSelectPane = { paneId ->
-                        viewModel.openTarget(
-                            TerminalTarget(workspaceId, tab.id, paneId),
-                        )
-                    },
-                )
-            }
-        }
-        val terminalFailure = state.statusMessage is UiMessage.AttachFailed ||
-            state.statusMessage is UiMessage.ReconnectTimedOut ||
-            state.statusMessage is UiMessage.StreamChanged
-        val detached = backendState as? BackendState.Detached
-        val busyLink = state.connection == ConnectionState.CONNECTING ||
-            state.connection == ConnectionState.RECONNECTING
-        val elapsed = rememberElapsedSeconds(busyLink && state.backend != null)
-        val linkStatus = terminalLinkStatus(
-            connection = state.connection,
-            stale = state.stale,
-            failure = state.statusMessage,
-            detachedReason = detached?.reason,
-            elapsedSeconds = elapsed,
-            hasBackend = state.backend != null,
-        )
-        // The row overlays the terminal and the terminal view is shifted down
-        // by the same 32dp with a graphics translation. No layout height and
-        // no PTY resize change when the row appears or disappears.
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds(),
         ) {
-            val backend = state.backend
-            if (backend == null && !placeholderDue) {
-                // A pane switch or reattach is in its short attach gap: the
-                // leaving frame (or plain terminal background) covers it. A
-                // placeholder here flashed "Opening …" for a frame or two on
-                // every tab switch.
-            } else if (backend == null) {
-                val permanent = (state.statusMessage as? UiMessage.AttachFailed)
-                    ?.detail
-                    ?.contains("not found", ignoreCase = true) == true
-                TerminalPlaceholder(
-                    connection = state.connection,
-                    hasTarget = state.target != null,
-                    label = state.tab?.displayLabel,
-                    error = state.error,
-                    failure = state.statusMessage,
-                    onRetry = if (permanent) null else ({ viewModel.retryAttach() }),
-                    onBack = onNavigateHome,
-                )
-            } else {
-                TerminalSurface(
-                    state = state,
-                    viewModel = viewModel,
-                    onRetry = { viewModel.retryAttach() },
-                    onBack = onNavigateHome,
-                    onBackendState = { backendState = it },
-                    linkRowVisible = linkStatus != null,
-                    captureEpoch = frozenStore.epoch,
-                    onFrameCaptured = { epoch, ownerBackend, ownerTarget, bitmap ->
-                        frozenStore.onCaptured(
-                            ownerEpoch = epoch,
-                            ownerBackend = ownerBackend,
-                            ownerTarget = ownerTarget,
-                            captured = bitmap,
-                            currentBackend = state.backend,
-                            currentTarget = state.target,
-                        )
-                    },
-                    keyboardShowRequest = keyboardShowRequest,
-                    keyboardShowHandled = keyboardShowHandled,
-                    onKeyboardShowHandled = { keyboardShowHandled = it },
-                    inputTick = viewModel.inputTick,
-                    cjkFocus = cjkFocus,
-                    cjkFieldFocused = cjkFieldFocused,
-                    onPainted = paneSwitch::onIncomingPainted,
-                    onLeaving = { ownerTarget, capture ->
-                        val to = latestState.value.target
-                        // Same pane (reattach, background release, error
-                        // body) or leaving the screen: no switch to animate.
-                        if (ownerTarget != null && to != null && ownerTarget != to) {
-                            paneSwitch.begin(
-                                frame = capture(),
-                                direction = switchDirection(
-                                    latestState.value.snapshot,
-                                    ownerTarget,
-                                    to,
-                                ),
-                            )
-                        }
-                    },
-                    modifier = Modifier.graphicsLayer {
-                        alpha = paneSwitch.incomingAlpha
-                        translationX = paneSwitch.incomingShift * PaneSwitchSlide.toPx()
-                    },
-                )
-            }
-            // Always composed; the frame is read in the draw phase. It is set
-            // while the old view is being disposed, after this frame's
-            // composition: a composed-on-demand overlay arrived a frame late
-            // and the terminal flashed empty on every switch. Drawn at
-            // recorded size from the top, so a keyboard that opened meanwhile
-            // crops the frame instead of squashing it.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = paneSwitch.outgoingAlpha
-                        translationX = paneSwitch.outgoingShift * PaneSwitchSlide.toPx()
-                    }
-                    .drawBehind {
-                        val frame = paneSwitch.outgoing ?: return@drawBehind
-                        drawIntoCanvas { it.nativeCanvas.drawPicture(frame) }
-                    },
+            WorkspaceRail(
+                state = state,
+                onNavigateHome = onNavigateHome,
+                onSelectWorkspace = { workspaceId ->
+                    val snapshot = state.snapshot ?: return@WorkspaceRail
+                    val workspace = snapshot.workspace(workspaceId) ?: return@WorkspaceRail
+                    val tab = workspace.tabs.firstOrNull { it.id == workspace.activeTabId }
+                        ?: workspace.tabs.firstOrNull()
+                        ?: return@WorkspaceRail
+                    val pane = tab.activePane ?: return@WorkspaceRail
+                    viewModel.openTarget(TerminalTarget(workspaceId, tab.id, pane.id))
+                },
+                onMoveWorkspace = { workspaceId, to ->
+                    viewModel.moveWorkspace(workspaceId, to, state.targetGeneration)
+                },
+                onWorkspaceLongPress = { workspaceId, label ->
+                    workspaceMenu = WorkspaceMenuTarget(workspaceId, label, state.targetGeneration)
+                },
+                menuTarget = workspaceMenu,
+                onDismissMenu = { workspaceMenu = null },
+                onRenameMenu = {
+                    workspaceRenameTarget = it
+                    workspaceMenu = null
+                },
+                onCloseMenu = {
+                    workspaceCloseTarget = it
+                    workspaceMenu = null
+                },
+                resetKey = state.reorderReset,
             )
-            // The frozen full frame is fitted into the area below the 32dp
-            // status strip. Both the top and the bottom row stay visible; the
-            // live view and its PTY are never resized.
-            val visibleFrame = frozenStore
-                .frameFor(state.backend, state.target)
-                ?.takeIf { linkStatus != null }
-            visibleFrame?.let { bitmap ->
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = TerminalLinkRowHeight)
-                        .align(Alignment.TopStart),
-                )
-            }
-            if (state.backend != null && linkStatus != null) {
-                CandleGlow(
-                    tone = linkStatus.tone,
-                    intensity = 0.5f,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp)
-                        .align(Alignment.TopCenter),
-                )
-            }
-            if (linkStatus != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(TerminalLinkRowHeight)
-                        .background(MaterialTheme.colorScheme.background)
-                        .align(Alignment.TopCenter),
-                ) {
-                    CandleGlow(
-                        tone = linkStatus.tone,
-                        intensity = 0.7f,
-                        modifier = Modifier.matchParentSize(),
-                    )
-                    TerminalLinkRow(
-                        status = linkStatus,
-                        modifier = Modifier.align(Alignment.CenterStart),
+            TabRail(
+                state = state,
+                onSelectTab = { workspaceId, tabId -> viewModel.openTab(workspaceId, tabId) },
+                onSummonKeyboard = { keyboardShowRequest++ },
+                onAddTab = {
+                    val workspaceId = state.target?.workspaceId ?: return@TabRail
+                    viewModel.createTab(workspaceId, label = null, state.targetGeneration)
+                },
+                onTabLongPress = { workspaceId, tabId, label ->
+                    tabMenu = TabMenuTarget(workspaceId, tabId, label, state.targetGeneration)
+                },
+                menuTarget = tabMenu,
+                onDismissMenu = { tabMenu = null },
+                onRenameMenu = {
+                    renameTarget = it
+                    tabMenu = null
+                },
+                onCloseMenu = {
+                    viewModel.closeTab(it.workspaceId, it.tabId, it.targetGeneration)
+                    tabMenu = null
+                },
+                onMoveTab = { tabId, to ->
+                    val workspaceId = state.target?.workspaceId ?: return@TabRail
+                    viewModel.moveTab(workspaceId, tabId, to, state.targetGeneration)
+                },
+                resetKey = state.reorderReset,
+            )
+            // A tab can hold several Herdr panes; the tab rail always opens the
+            // active one, so this is the only way to reach the others.
+            state.tab?.takeIf { it.panes.size > 1 }?.let { tab ->
+                val workspaceId = state.target?.workspaceId
+                if (workspaceId != null) {
+                    PaneRail(
+                        panes = tab.panes,
+                        activePaneId = state.target?.paneId,
+                        onSelectPane = { paneId ->
+                            viewModel.openTarget(
+                                TerminalTarget(workspaceId, tab.id, paneId),
+                            )
+                        },
                     )
                 }
             }
-            val transient = state.statusMessage
-            if (transient != null && !terminalFailure) {
-                androidx.compose.material3.Snackbar(
+            // The row overlays the terminal and the terminal view is shifted down
+            // by the same 32dp with a graphics translation. No layout height and
+            // no PTY resize change when the row appears or disappears.
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds(),
+            ) {
+                val backend = state.backend
+                if (backend == null && !placeholderDue) {
+                    // A pane switch or reattach is in its short attach gap: the
+                    // leaving frame (or plain terminal background) covers it. A
+                    // placeholder here flashed "Opening …" for a frame or two on
+                    // every tab switch.
+                } else if (backend == null) {
+                    val permanent = (state.statusMessage as? UiMessage.AttachFailed)
+                        ?.detail
+                        ?.contains("not found", ignoreCase = true) == true
+                    TerminalPlaceholder(
+                        connection = state.connection,
+                        hasTarget = state.target != null,
+                        label = state.tab?.displayLabel,
+                        error = state.error,
+                        failure = state.statusMessage,
+                        onRetry = if (permanent) null else ({ viewModel.retryAttach() }),
+                        onBack = onNavigateHome,
+                    )
+                } else {
+                    TerminalSurface(
+                        state = state,
+                        viewModel = viewModel,
+                        onRetry = { viewModel.retryAttach() },
+                        onBack = onNavigateHome,
+                        onBackendState = { backendState = it },
+                        linkRowVisible = linkStatus != null,
+                        captureEpoch = frozenStore.epoch,
+                        onFrameCaptured = { epoch, ownerBackend, ownerTarget, bitmap ->
+                            frozenStore.onCaptured(
+                                ownerEpoch = epoch,
+                                ownerBackend = ownerBackend,
+                                ownerTarget = ownerTarget,
+                                captured = bitmap,
+                                currentBackend = state.backend,
+                                currentTarget = state.target,
+                            )
+                        },
+                        keyboardShowRequest = keyboardShowRequest,
+                        keyboardShowHandled = keyboardShowHandled,
+                        onKeyboardShowHandled = { keyboardShowHandled = it },
+                        inputTick = viewModel.inputTick,
+                        cjkFocus = cjkFocus,
+                        cjkFieldFocused = cjkFieldFocused,
+                        onPainted = paneSwitch::onIncomingPainted,
+                        onLeaving = { ownerTarget, capture ->
+                            val to = latestState.value.target
+                            // Same pane (reattach, background release, error
+                            // body) or leaving the screen: no switch to animate.
+                            if (ownerTarget != null && to != null && ownerTarget != to) {
+                                paneSwitch.begin(
+                                    frame = capture(),
+                                    direction = switchDirection(
+                                        latestState.value.snapshot,
+                                        ownerTarget,
+                                        to,
+                                    ),
+                                )
+                            }
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            alpha = paneSwitch.incomingAlpha
+                            translationX = paneSwitch.incomingShift * PaneSwitchSlide.toPx()
+                        },
+                    )
+                }
+                // Always composed; the frame is read in the draw phase. It is set
+                // while the old view is being disposed, after this frame's
+                // composition: a composed-on-demand overlay arrived a frame late
+                // and the terminal flashed empty on every switch. Drawn at
+                // recorded size from the top, so a keyboard that opened meanwhile
+                // crops the frame instead of squashing it.
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(16.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = transient.let { LocalUiCopy.current.render(it) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (transient is UiMessage.TargetChanged) {
-                            TextButton(onClick = onNavigateHome) {
-                                Text("Choose")
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = paneSwitch.outgoingAlpha
+                            translationX = paneSwitch.outgoingShift * PaneSwitchSlide.toPx()
+                        }
+                        .drawBehind {
+                            val frame = paneSwitch.outgoing ?: return@drawBehind
+                            drawIntoCanvas { it.nativeCanvas.drawPicture(frame) }
+                        },
+                )
+                // The frozen full frame is fitted into the area below the 32dp
+                // status strip. Both the top and the bottom row stay visible; the
+                // live view and its PTY are never resized.
+                val visibleFrame = frozenStore
+                    .frameFor(state.backend, state.target)
+                    ?.takeIf { linkStatus != null }
+                visibleFrame?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = TerminalLinkRowHeight)
+                            .align(Alignment.TopStart),
+                    )
+                }
+                if (linkStatus != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(TerminalLinkRowHeight)
+                            .background(MaterialTheme.colorScheme.background)
+                            .align(Alignment.TopCenter),
+                    )
+                    TerminalLinkRow(
+                        status = linkStatus,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(TerminalLinkRowHeight)
+                            .align(Alignment.TopCenter),
+                    )
+                }
+                val transient = state.statusMessage
+                if (transient != null && !terminalFailure) {
+                    androidx.compose.material3.Snackbar(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(16.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = transient.let { LocalUiCopy.current.render(it) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (transient is UiMessage.TargetChanged) {
+                                TextButton(onClick = onNavigateHome) {
+                                    Text("Choose")
+                                }
                             }
                         }
                     }
                 }
             }
+            BottomInputPanel(
+                viewModel = viewModel,
+                state = state,
+                onSendBytes = { viewModel.sendBytes(it) },
+                onSendText = { viewModel.sendText(it) },
+                onExtraKey = { viewModel.sendExtraKey(it) },
+                onPageChange = { viewModel.setInputPage(it) },
+                cjkFocus = cjkFocus,
+                onCjkFocusChanged = { cjkFieldFocused = it },
+            )
         }
-        BottomInputPanel(
-            viewModel = viewModel,
-            state = state,
-            onSendBytes = { viewModel.sendBytes(it) },
-            onSendText = { viewModel.sendText(it) },
-            onExtraKey = { viewModel.sendExtraKey(it) },
-            onPageChange = { viewModel.setInputPage(it) },
-            cjkFocus = cjkFocus,
-            onCjkFocusChanged = { cjkFieldFocused = it },
-        )
+        // One light from the top of the screen through the rails, the link row
+        // and the head of the terminal. Separate glows per layer meet at a seam.
+        if (linkStatus != null) {
+            val topInset = with(screenDensity) { safeInsets.getTop(this).toDp() }
+            CandleGlow(
+                tone = linkStatus.tone,
+                intensity = 0.6f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topInset + 320.dp)
+                    .align(Alignment.TopCenter),
+            )
+        }
     }
 
     renameTarget?.let { target ->

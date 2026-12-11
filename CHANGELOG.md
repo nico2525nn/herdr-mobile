@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.8.0-pre1 — 2026-12-12
+
+Rex backend (beta). Design and measurements: `docs/rex-backend-design.md`.
+
+- Daemon: `--backend rex` / `--rex-socket`, or per request with
+  `X-Herdr-Backend: rex`. Rex sessions, windows and blocks are workspaces,
+  tabs and panes; create, rename, close and reorder work. OSC 7501 drives pane
+  status; read-ack is a daemon-side read mark and never moves focus.
+- Terminal: the daemon keeps a libghostty mirror of each Rex block (static
+  libghostty-vt 1.1.0, x86_64 and aarch64 Linux) and opens the phone with a
+  trimmed snapshot (2000 rows); scrolling to the top asks for 8000, 32000,
+  then all rows. A slow link re-cuts from the mirror and keeps the rows the
+  phone already has. Full-screen programs scroll from the engine's own modes
+  (`less` follows the finger 1:1).
+- Size: viewing requests ownership, typing takes it, leaving releases it;
+  Rex hands the size back to the previous owner. The IME never resizes a Rex
+  pane; the view pans to keep the cursor row visible (the prompt no longer
+  vanishes after `clear` with the keyboard up). A grid owned by a wider client
+  is drawn scaled to fit instead of cut off on the right.
+- Reconnect light: one glow from the top of the screen through the rails, the
+  reconnect row and the terminal. The row's own glow faded out at its bottom
+  edge and left a dark seam.
+- Verified: `tools/check.sh`; connected feature-terminal 20 / terminal-ghostty
+  7 (0 failures); `tools/ci.sh` on the API 37 HerdrTest AVD all passed with
+  the live session unchanged; Rex on the same AVD against a private Rex
+  1.0.2-preview.3 server: snapshot cut 24-47 ms for about 3.5k rows, 8000-row
+  request 15604 rows in 45 ms, typing, read-ack, `less`, second-client
+  ownership and hand-back. Daemon E2E matrix against a private Rex server, 12
+  scenarios all passed: snapshots at 40x20 to 200x60, the history ladder to
+  all 29980 rows, a 200 MB burst read slowly (one backpressure re-cut, RSS
+  peak 125 MB), 200 ordered inputs (echo p50 44 ms / p95 47 ms), CJK/emoji/
+  truecolor, `less`, child exit, two clients, 50 reconnects (fds flat),
+  35 structural operations (seq contiguous), OSC 7501 and read-ack, a Rex
+  server restart (back in 3.8 s). The terminal `ready` frame reports the
+  mirror's history; each snapshot header reports the rows it carries.
+
 ## 2.7.1 — 2026-12-11
 
 Terminal engine update; test infrastructure.

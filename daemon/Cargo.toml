@@ -24,6 +24,7 @@ rand = { version = "=0.8.8", features = ["std", "std_rng"] }
 tokio-util = { version = "=0.7.19", features = ["io"] }
 time = { version = "=0.3.55", features = ["formatting", "parsing", "macros"] }
 chrono = "=0.4.44"
+tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
 tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync", "signal"] }

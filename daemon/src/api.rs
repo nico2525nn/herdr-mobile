@@ -75,11 +75,15 @@ fn check_auth(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
 }
 
 fn selected_backend(state: &AppState, headers: &HeaderMap) -> crate::config::Backend {
-    headers
+    let backend = headers
         .get("x-herdr-backend")
         .and_then(|value| value.to_str().ok())
         .and_then(crate::config::Backend::from_wire)
-        .unwrap_or(state.config.backend)
+        .unwrap_or(state.config.backend);
+    if backend == crate::config::Backend::Rex {
+        state.rex.ensure_started();
+    }
+    backend
 }
 
 fn core_unavailable(operation: &str, reason: &str) -> Response {
@@ -106,6 +110,21 @@ fn core_error(error: anyhow::Error) -> Response {
         api_error(StatusCode::SERVICE_UNAVAILABLE, "daemon_unavailable", message)
     } else {
         api_error(StatusCode::BAD_GATEWAY, "core_error", message)
+    }
+}
+
+fn rex_error(error: anyhow::Error) -> Response {
+    let message = format!("{error:#}");
+    if message.contains("not_found") {
+        api_error(StatusCode::NOT_FOUND, "not_found", message)
+    } else if message.contains("daemon_unavailable") || message.contains("cannot connect to rex") {
+        api_error(StatusCode::SERVICE_UNAVAILABLE, "daemon_unavailable", message)
+    } else if message.contains("timed out") {
+        api_error(StatusCode::SERVICE_UNAVAILABLE, "daemon_unavailable", message)
+    } else if message.contains("bad_request") {
+        api_error(StatusCode::BAD_REQUEST, "bad_request", message)
+    } else {
+        api_error(StatusCode::BAD_GATEWAY, "rex_error", message)
     }
 }
 
@@ -141,6 +160,19 @@ fn herdr_error(e: anyhow::Error) -> Response {
 async fn health(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(e) = check_auth(&state, &headers) {
         return e;
+    }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        let (connected, error) = state.rex.health();
+        return (StatusCode::OK, Json(json!({
+            "ok": connected, "revision": 0, "seq": 0,
+            "uptimeMs": state.started_at.elapsed().as_millis() as i64,
+            "protocol": PROTOCOL,
+            "herdr": {"version": null, "protocol": null, "binary": "rex"},
+            "herdrConnected": connected,
+            "backend": "rex",
+            "capabilities": {"scroll": "local", "size": "owner", "prelude": "snapshot", "status": "osc7501"},
+            "error": error,
+        }))).into_response();
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.call("server.status", json!({})).await {
@@ -190,6 +222,12 @@ async fn snapshot(State(state): State<AppState>, headers: HeaderMap) -> Response
     if let Err(e) = check_auth(&state, &headers) {
         return e;
     }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.snapshot().await {
+            Ok(snapshot) => Json(snapshot).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.snapshot().await {
             Ok(snapshot) => {
@@ -232,6 +270,12 @@ async fn workspaces(State(state): State<AppState>, headers: HeaderMap) -> Respon
     if let Err(e) = check_auth(&state, &headers) {
         return e;
     }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.snapshot().await {
+            Ok(snapshot) => Json(json!({"revision":snapshot.revision,"seq":snapshot.seq,"workspaces":snapshot.workspaces})).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.snapshot().await {
             Ok(core) => {
@@ -266,6 +310,15 @@ async fn workspaces(State(state): State<AppState>, headers: HeaderMap) -> Respon
 async fn panes(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(e) = check_auth(&state, &headers) {
         return e;
+    }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.snapshot().await {
+            Ok(snapshot) => {
+                let panes: Vec<_> = snapshot.workspaces.iter().flat_map(|w| w.tabs.iter()).flat_map(|t| t.panes.iter().cloned()).collect();
+                Json(json!({"revision":snapshot.revision,"seq":snapshot.seq,"panes":panes})).into_response()
+            }
+            Err(error) => rex_error(error),
+        };
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.snapshot().await {
@@ -339,6 +392,11 @@ async fn pane_focus(
     if let Err(e) = check_auth(&state, &headers) {
         return e;
     }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        // Read-ack only: Rex focus is shared by every device and never moves.
+        state.rex.mark_read(&pane_id);
+        return (StatusCode::OK, Json(json!({"ok":true}))).into_response();
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         let terminals = match state.core.list(false).await {
             Ok(terminals) => terminals,
@@ -387,6 +445,20 @@ async fn pane_input(
     }
     let encoding = body.get("encoding").and_then(|e| e.as_str()).unwrap_or("utf-8");
     let text = body.get("text").and_then(|t| t.as_str()).unwrap_or("");
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        let bytes = match encoding {
+            "utf-8" => text.as_bytes().to_vec(),
+            "base64" => match base64_decode(text) {
+                Ok(bytes) => bytes,
+                Err(_) => return api_error(StatusCode::BAD_REQUEST, "bad_request", "text is not valid base64"),
+            },
+            other => return api_error(StatusCode::BAD_REQUEST, "bad_request", format!("unsupported encoding {other:?}; want utf-8 or base64")),
+        };
+        return match state.rex.write(&pane_id, &String::from_utf8_lossy(&bytes)).await {
+            Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         let bytes = match encoding {
             "utf-8" => text.as_bytes().to_vec(),
@@ -444,6 +516,12 @@ async fn pane_interrupt(
     if let Err(e) = check_auth(&state, &headers) {
         return e;
     }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.write(&pane_id, "\u{3}").await {
+            Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.key(&pane_id, &["ctrl+c"]).await {
             Ok(_) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
@@ -469,6 +547,12 @@ async fn pane_resize(
     let rows = body.get("rows").and_then(|r| r.as_u64()).unwrap_or(0) as u32;
     if cols == 0 || rows == 0 {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "cols and rows must be greater than 0");
+    }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.resize(&pane_id, cols, rows).await {
+            Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
+            Err(error) => rex_error(error),
+        };
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.resize(&pane_id, cols.min(u16::MAX as u32) as u16, rows.min(u16::MAX as u32) as u16).await {
@@ -511,6 +595,9 @@ async fn agent_report(
 ) -> Response {
     if let Err(e) = check_auth(&state, &headers) {
         return e;
+    }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "unavailable", "Rex programs report status with OSC 7501");
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return core_unavailable("agent.report", "herdr-core exposes program-reported status but no custom status report method");
@@ -564,6 +651,12 @@ async fn tab_create(
     // Never steal host focus unless the caller asks: another device creating a
     // tab must not move the desktop's keyboard focus.
     let focus = body.get("focus").and_then(|v| v.as_bool()).unwrap_or(false);
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.create_tab(workspace_id, label, focus).await {
+            Ok(tab_id) => (StatusCode::OK, Json(json!({"ok":true,"tabId":tab_id}))).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.create_tab(workspace_id, label).await {
             Ok(tab_id) => (StatusCode::OK, Json(json!({"ok":true,"tabId":tab_id}))).into_response(),
@@ -584,6 +677,14 @@ async fn tab_close(
     if let Err(e) = check_auth(&state, &headers) {
         return e;
     }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        let result = async {
+            let conn = state.rex.conn().await?;
+            let session = state.rex.session_of_window(&conn, &tab_id).await?;
+            conn.call("session.close_window", json!({"session_id": session, "window_id": tab_id})).await
+        }.await;
+        return match result { Ok(_) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(), Err(error) => rex_error(error) };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.close_tab(&tab_id).await {
             Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
@@ -603,6 +704,10 @@ async fn tab_focus(
 ) -> Response {
     if let Err(e) = check_auth(&state, &headers) {
         return e;
+    }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        // Rex focus is shared by every device: the phone never moves it.
+        return (StatusCode::OK, Json(json!({"ok":true}))).into_response();
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         // Core has no global focus. Keep the focused terminal in the daemon so
@@ -657,6 +762,14 @@ async fn tab_rename(
     if label.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "label must not be blank");
     }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        let result = async {
+            let conn = state.rex.conn().await?;
+            let session = state.rex.session_of_window(&conn, &tab_id).await?;
+            conn.call("session.set_window_label", json!({"session_id": session, "window_id": tab_id, "label": label})).await
+        }.await;
+        return match result { Ok(_) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(), Err(error) => rex_error(error) };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.rename_tab(&tab_id, label).await {
             Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
@@ -682,6 +795,12 @@ async fn workspace_create(
     // Tests and scripted clients create workspaces without stealing the
     // desktop Herdr's focus; the app keeps the default (focus).
     let focus = body.get("focus").and_then(|v| v.as_bool()).unwrap_or(true);
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.create_workspace(label, cwd).await {
+            Ok(workspace_id) => (StatusCode::OK, Json(json!({"ok":true,"workspaceId":workspace_id}))).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.create_workspace(label, cwd).await {
             Ok(workspace_id) => (StatusCode::OK, Json(json!({"ok":true,"workspaceId":workspace_id}))).into_response(),
@@ -709,6 +828,12 @@ async fn workspace_rename(
     if label.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "label must not be blank");
     }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.call("session.set_label", json!({"session_id": workspace_id, "label": label})).await {
+            Ok(_) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.rename_workspace(&workspace_id, label).await {
             Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
@@ -728,6 +853,12 @@ async fn workspace_close(
 ) -> Response {
     if let Err(e) = check_auth(&state, &headers) {
         return e;
+    }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.call("session.destroy", json!({"session_id": workspace_id})).await {
+            Ok(_) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
+            Err(error) => rex_error(error),
+        };
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.close_workspace(&workspace_id).await {
@@ -753,6 +884,12 @@ async fn tab_move(
     let Some(insert_index) = body.get("insertIndex").and_then(|v| v.as_i64()) else {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "missing insertIndex");
     };
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.move_window(&tab_id, insert_index).await {
+            Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.move_tab(&tab_id, insert_index).await {
             Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
@@ -780,6 +917,12 @@ async fn workspace_move(
     let Some(insert_index) = body.get("insertIndex").and_then(|v| v.as_i64()) else {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "missing insertIndex");
     };
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        return match state.rex.move_session(&workspace_id, insert_index).await {
+            Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
+            Err(error) => rex_error(error),
+        };
+    }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.move_workspace(&workspace_id, insert_index).await {
             Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))).into_response(),
@@ -843,6 +986,10 @@ async fn events_ws(
 ) -> Response {
     if let Err(e) = check_auth(&state, &headers) {
         return e;
+    }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        let rex = state.rex.clone();
+        return ws.on_upgrade(move |socket| serve_rex_events(socket, rex));
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return ws.on_upgrade(move |socket| {
@@ -1061,6 +1208,51 @@ async fn serve_core_events(
     }
 }
 
+/// `/v1/events` for the Rex backend: the hub's sequence, with the same
+/// ready/lag contract as the Herdr stream.
+async fn serve_rex_events(socket: WebSocket, rex: crate::rex::RexBackend) {
+    let (mut sink, mut stream) = socket.split();
+    let (cursor, mut rx) = rex.subscribe_with_cursor();
+    let event = |seq: i64, kind: &str| SemanticEvent {
+        seq,
+        kind: kind.to_owned(),
+        at: crate::cache::now_rfc3339(),
+        workspace_id: None, tab_id: None, pane_id: None,
+        status: None, label: None, message: None,
+        revision: Some(seq),
+        detail: None,
+    };
+    if sink.send(Message::Text(serde_json::to_string(&event(cursor, "stream.ready")).unwrap().into())).await.is_err() {
+        return;
+    }
+    let mut last_seq = cursor;
+    loop {
+        tokio::select! {
+            next = rx.recv() => match next {
+                Ok(next) => {
+                    last_seq = last_seq.max(next.seq);
+                    let Ok(text) = serde_json::to_string(&next) else { continue };
+                    if sink.send(Message::Text(text.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    warn!("rex events subscriber lagged {n}; forcing snapshot refetch");
+                    let required = event(last_seq + 1, "snapshot.required");
+                    if sink.send(Message::Text(serde_json::to_string(&required).unwrap().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            message = stream.next() => match message {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Terminal WebSocket
 // ---------------------------------------------------------------------------
@@ -1074,6 +1266,23 @@ async fn terminal_ws(
 ) -> Response {
     if let Err(e) = check_auth(&state, &headers) {
         return e;
+    }
+    if selected_backend(&state, &headers) == crate::config::Backend::Rex {
+        let cols = query.get("cols").and_then(|value| value.parse::<u32>().ok()).unwrap_or(90).clamp(20, 400);
+        let rows = query.get("rows").and_then(|value| value.parse::<u32>().ok()).unwrap_or(30).clamp(5, 200);
+        let history = query
+            .get("history")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(crate::rex::terminal::DEFAULT_HISTORY_ROWS)
+            .clamp(0, 1_000_000);
+        let snapshot_ok = query.get("prelude").map(|value| value == "snapshot").unwrap_or(false);
+        let rex = state.rex.clone();
+        let block = pane_id.clone();
+        return ws.on_upgrade(move |socket| async move {
+            if let Err(error) = crate::rex::terminal::bridge(socket, rex, block.clone(), cols, rows, history, snapshot_ok).await {
+                warn!("rex terminal bridge for {block} ended: {error:#}");
+            }
+        });
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         let cols = query.get("cols").and_then(|value| value.parse::<u32>().ok()).unwrap_or(90).clamp(20, 400);

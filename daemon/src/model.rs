@@ -210,6 +210,21 @@ pub struct SessionSnapshot {
     pub workspaces: Vec<Workspace>,
 }
 
+impl SessionSnapshot {
+    /// A Rex-backed snapshot: `revision` mirrors the hub seq it was cut at.
+    pub fn rex(seq: i64, workspaces: Vec<Workspace>) -> SessionSnapshot {
+        SessionSnapshot {
+            revision: seq,
+            seq,
+            captured_at: Some(crate::cache::now_rfc3339()),
+            herdr: HerdrInfo { version: None, protocol: None, binary: Some("rex".to_owned()) },
+            update: HerdrUpdate::default(),
+            focus: Focus::default(),
+            workspaces,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SemanticEvent {

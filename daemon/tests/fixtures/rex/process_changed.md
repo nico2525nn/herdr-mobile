@@ -1,0 +1,5 @@
+# process_changed
+- Done (ok): [A] hello(api_revision 41) + session.bootstrap(event_scope=all, attach_session_ids=[]) | session.create {"label":"fx-process","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"cwd":"/"}}}}]} | session.attach session:01a26512-8adc-7f6e-b19b-44e13081b266 | data.connect(block block:01a26512-8add-70e0-8815-f2a0bc018b43) -> GET /api/data, HELLO(ticket), WELCOME | write "sleep 30\n" -> {'bytes_written': 9} | block.event key key_c mods='ctrl' payload=key-object
+- Exact bytes/commands: see the Done line; wire JSON is in process_changed.control.jsonl
+- Expected: process_changed with sleep as the foreground process, then the shell again after Ctrl-C with a higher generation
+- Observed: process_changed.control.jsonl: session_created x1, block_event:process_changed x4, client_connected x1, client_disconnected x1, session_view_changed x1, block_closed x1, session_destroyed x1 || process_changed.data.bin=1998 bytes, rex1 APC types=['resize']
