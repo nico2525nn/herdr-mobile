@@ -4,9 +4,11 @@ mod auth;
 mod cache;
 mod config;
 mod events;
+mod ghostty;
 mod herdr;
 mod herdrcore;
 mod model;
+mod rex;
 mod scroll_policy;
 mod terminal;
 mod update;
@@ -39,6 +41,8 @@ pub struct AppState {
     /// changed the snapshot (Core has no global focus/seen RPC).
     pub core_read_changed: tokio::sync::broadcast::Sender<()>,
     pub bus: Arc<EventBus>,
+    /// Rex backend: hub connection, status cache, read marks.
+    pub rex: rex::RexBackend,
     pub terminals: Arc<terminal::TerminalRegistry>,
     pub updater: UpdateWatcher,
     pub started_at: Instant,
@@ -83,6 +87,12 @@ async fn main() -> Result<()> {
 
     let herdr = herdr::HerdrClient::new(config.herdr_socket.clone(), config.herdr_bin.clone());
     let core = herdrcore::CoreClient::new(config.core_socket.clone());
+    let rex = rex::RexBackend::new(config.rex_socket.clone());
+    // The hub runs when Rex is the default backend, or when a Rex server is
+    // there to talk to (a client may pick Rex per request with a header).
+    if config.backend == config::Backend::Rex || std::path::Path::new(&config.rex_socket).exists() {
+        rex.ensure_started();
+    }
     let config = Arc::new(config);
     let cache = Arc::new(SessionCache::new(herdr.clone()));
     let bus = Arc::new(EventBus::new());
@@ -92,17 +102,20 @@ async fn main() -> Result<()> {
 
     // Prime from Herdr before accepting traffic, but stay up if Herdr is down: /v1/health
     // reports ok:false and the resync loop keeps retrying in the background.
-    match cache.refresh_from_herdr().await {
+    // A Rex daemon never reads Herdr: the user's Herdr session (if any) is
+    // not its business, and Herdr requests can still pick it per request.
+    let herdr_backend = config.backend != config::Backend::Rex;
+    if herdr_backend { match cache.refresh_from_herdr().await {
         Ok(summary) => info!(
             revision = summary.revision,
             workspaces = summary.workspaces,
             "primed session cache from herdr"
         ),
         Err(e) => warn!("herdr unreachable at startup ({e:#}); serving degraded health until it returns"),
-    }
+    } }
 
     // Herdr event subscription loop; owns cache updates and the Android event broadcast.
-    {
+    if herdr_backend {
         let cache = cache.clone();
         let bus = bus.clone();
         tokio::spawn(async move { cache::run_resync_loop(cache, bus).await });
@@ -119,6 +132,7 @@ async fn main() -> Result<()> {
             tx
         },
         bus,
+        rex,
         terminals,
         updater,
         started_at: Instant::now(),

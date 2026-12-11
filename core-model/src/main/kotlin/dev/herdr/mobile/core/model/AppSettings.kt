@@ -98,7 +98,8 @@ enum class SwipeBehavior(val wire: String, val displayName: String) {
 /** Transport used to reach the daemon. */
 enum class BackendMode(val wire: String, val displayName: String) {
     TUI("tui", "Herdr TUI"),
-    CORE("core", "Herdr app (core)");
+    CORE("core", "Herdr app (core)"),
+    REX("rex", "Rex (beta)");
 
     companion object {
         fun fromWire(value: String?): BackendMode = entries.firstOrNull { it.wire == value } ?: TUI

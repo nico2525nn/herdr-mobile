@@ -182,6 +182,19 @@ class TerminalViewModel(
     /** Host scrollbar drag: absolute rows from the live bottom. */
     fun scrollHostTo(offsetFromBottom: Long) = panes.scrollHostTo(offsetFromBottom)
 
+    /** Rex: ask [backend] for a snapshot with at least [rows] history rows. */
+    fun requestHistory(backend: ConnectionTerminalBackend, rows: Int) {
+        viewModelScope.launch {
+            try {
+                backend.requestHistory(rows)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A closed stream: the reattach brings a fresh snapshot.
+            }
+        }
+    }
+
     fun openTarget(target: TerminalTarget) = panes.openTarget(target)
 
     fun openTab(workspaceId: String, tabId: String) = panes.openTab(workspaceId, tabId)

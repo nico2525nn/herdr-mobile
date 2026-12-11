@@ -59,6 +59,40 @@ internal fun parseTerminalControl(
     }
 }
 
+/** Rex terminal records (`/v1/terminal` on a Rex daemon). */
+internal sealed interface RexRecord {
+    /** The next binary frame is a Ghostty snapshot of [bytes] bytes. */
+    data class SnapshotHeader(val bytes: Int, val historyRows: Int) : RexRecord
+
+    /** The block's real grid, and whether this phone owns its size. */
+    data class Size(val cols: Int, val rows: Int, val owner: Boolean) : RexRecord
+}
+
+/** Parses a Rex-only record, or null for anything else (the Herdr records). */
+internal fun parseRexRecord(text: String): RexRecord? {
+    val obj = try {
+        HerdrJson.parseToJsonElement(text).jsonObject
+    } catch (_: Exception) {
+        return null
+    }
+    fun primitive(key: String) = obj[key] as? kotlinx.serialization.json.JsonPrimitive
+    fun int(key: String): Int? = primitive(key)?.content?.toIntOrNull()
+    return when (primitive("type")?.contentOrNull) {
+        "snapshot" -> {
+            val bytes = int("bytes") ?: return null
+            if (bytes <= 0) return null
+            RexRecord.SnapshotHeader(bytes, int("historyRows") ?: 0)
+        }
+        "size" -> {
+            val cols = int("cols") ?: return null
+            val rows = int("rows") ?: return null
+            if (cols <= 0 || rows <= 0) return null
+            RexRecord.Size(cols, rows, primitive("owner")?.content == "true")
+        }
+        else -> null
+    }
+}
+
 /**
  * The daemon sends Ready twice: prelude Ready (history info, cols=0) then geometry
  * Ready (cols/rows, no history keys). Absent keys must NOT clobber: carry previous.

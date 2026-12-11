@@ -1,0 +1,5 @@
+# less_alt_screen
+- Done (ok): [A] hello(api_revision 41) + session.bootstrap(event_scope=all, attach_session_ids=[]) | session.create {"label":"fx-less","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"cwd":"/"}}}}]} | session.attach session:01a26511-5ead-7c4b-948d-aae8651215f0 | data.connect(block block:01a26511-5ead-7daf-9a2e-ca3b19586be6) -> GET /api/data, HELLO(ticket), WELCOME | write "seq 1 300 | less\n" -> {'bytes_written': 17} | write "q" -> {'bytes_written': 1}
+- Exact bytes/commands: see the Done line; wire JSON is in less_alt_screen.control.jsonl
+- Expected: stream enters the alternate screen (ESC[?1049h) and less paints 300 lines; after q, ESC[?1049l restores the screen
+- Observed: less_alt_screen.control.jsonl: session_created x1, block_event:process_changed x4, client_connected x1, client_disconnected x1, session_view_changed x1, block_closed x1, session_destroyed x1 || less_alt_screen.data.open.bin (while less is open)=1814 bytes || less_alt_screen.data.bin=2106 bytes, rex1 APC types=['resize']

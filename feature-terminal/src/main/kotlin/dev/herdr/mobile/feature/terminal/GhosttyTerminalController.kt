@@ -103,6 +103,14 @@ internal class GhosttyTerminalController(
         if (!closed) session.feedOutput(data)
     }
 
+    /** Rex: replace the terminal with a snapshot; false keeps the old state. */
+    fun replaceWithSnapshot(data: ByteArray): Boolean = !closed && session.replaceWithSnapshot(data)
+
+    /** Rex: the block's real grid; the engine and view follow it. */
+    fun applyRemoteGrid(cols: Int, rows: Int) {
+        if (!closed) session.applyRemoteGrid(cols, rows)
+    }
+
     fun applyTheme(scheme: TerminalColorScheme) {
         session.setTheme(scheme.toGhosttyTheme())
         session.setColorScheme(scheme.isDark())

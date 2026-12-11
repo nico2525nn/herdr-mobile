@@ -148,6 +148,22 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     /** REMOTE_HOST: send row deltas to the server, which owns full history. */
     public var onRemoteScroll: ((rows: Int) -> Unit)? = null
 
+    /**
+     * A local scroll toward older output reached the top of the history the
+     * engine holds (Rex: the daemon can send more).
+     */
+    public var onHistoryTop: (() -> Unit)? = null
+
+    private fun scrollLocally(handle: Long, deltaRows: Int) {
+        GhosttyVt.nativeScroll(handle, deltaRows)
+        lastScrollActivityAt = SystemClock.uptimeMillis()
+        scheduleFrame()
+        if (deltaRows < 0) {
+            val bar = GhosttyVt.nativeScrollbar(handle)
+            if (bar != null && bar[1] == 0L && bar[0] > bar[2]) onHistoryTop?.invoke()
+        }
+    }
+
     public var session: GhosttyTerminalSession? = null
         set(value) {
             if (field === value) return
@@ -193,8 +209,23 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             updateGridGeometry(force = true)
         }
 
+    /**
+     * The cell at the user's font size: what this view asks a PTY for. The
+     * grid may be drawn smaller (see [remoteFitScale]); hit tests and drawing
+     * use [cellWidth]/[cellHeight].
+     */
     public val cellSize: GhosttyCellSize
-        get() = GhosttyCellSize(cellWidth, cellHeight)
+        get() = GhosttyCellSize(baseCellWidth, baseCellHeight)
+
+    private var baseCellWidth = 1f
+    private var baseCellHeight = 1
+
+    /**
+     * Below 1 while another client owns a remote grid wider than this view:
+     * the grid is drawn at this fraction of the font size so every column is
+     * on screen instead of the right side being cut off.
+     */
+    private var remoteFitScale = 1f
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -209,6 +240,10 @@ public class GhosttyTerminalView @JvmOverloads constructor(
 
     private var cols = 80
     private var rows = 24
+
+    /** The remote grid the engine follows (Rex); 0 = the view's own fit. */
+    private var remoteCols = 0
+    private var remoteRows = 0
     private var bitmap: Bitmap? = null
     private var bitmapCanvas: Canvas? = null
     private var gridWidthPx = 0
@@ -317,7 +352,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     private val resizeSettleRunnable = Runnable {
         resizeSettleScheduled = false
         if (transitionShiftPx != 0f && !transitionTimeDriven) {
-            transitionShiftPx = gridOffsetY
+            transitionShiftPx = transitionOffsetY
             transitionTimeDriven = true
             transitionStartedAt = SystemClock.uptimeMillis()
         }
@@ -589,10 +624,44 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         for (paint in arrayOf(textPaint, boldPaint, italicPaint, boldItalicPaint)) {
             paint.textSize = sizePx
         }
-        val size = measureCellSize(textPaint)
-        cellWidth = size.widthPx
-        cellHeight = size.heightPx
+        val base = measureCellSize(textPaint)
+        baseCellWidth = base.widthPx
+        baseCellHeight = base.heightPx
+        if (remoteFitScale < 1f) {
+            for (paint in arrayOf(textPaint, boldPaint, italicPaint, boldItalicPaint)) {
+                paint.textSize = sizePx * remoteFitScale
+            }
+            val drawn = measureCellSize(textPaint)
+            cellWidth = drawn.widthPx
+            cellHeight = drawn.heightPx
+        } else {
+            cellWidth = base.widthPx
+            cellHeight = base.heightPx
+        }
         baseline = -textPaint.fontMetrics.ascent
+    }
+
+    /**
+     * Picks the draw scale for a remote grid: 1 when it fits, otherwise the
+     * largest scale (down to [MIN_REMOTE_FIT_SCALE]) whose measured cells fit
+     * the remote columns in the view width. Returns true when it changed.
+     */
+    private fun updateRemoteFitScale(): Boolean {
+        val wanted = if (remoteCols > 0 && width > 0 && remoteCols * baseCellWidth > width) {
+            (width / (remoteCols * baseCellWidth)).coerceAtLeast(MIN_REMOTE_FIT_SCALE)
+        } else {
+            1f
+        }
+        if (abs(wanted - remoteFitScale) < 0.001f) return false
+        remoteFitScale = wanted
+        rebuildPaints()
+        // Glyph advance does not scale exactly with text size.
+        var guard = 0
+        while (remoteFitScale > MIN_REMOTE_FIT_SCALE && remoteCols * cellWidth > width && guard++ < 8) {
+            remoteFitScale = (remoteFitScale * 0.98f).coerceAtLeast(MIN_REMOTE_FIT_SCALE)
+            rebuildPaints()
+        }
+        return true
     }
 
     internal fun onSessionBell() {
@@ -641,9 +710,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 return
             }
             ScrollRouting.LOCAL -> {
-                GhosttyVt.nativeScroll(handle, deltaRows)
-                lastScrollActivityAt = SystemClock.uptimeMillis()
-                scheduleFrame()
+                scrollLocally(handle, deltaRows)
                 return
             }
             ScrollRouting.AUTO -> Unit
@@ -682,9 +749,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             }
             return
         }
-        GhosttyVt.nativeScroll(handle, deltaRows)
-        lastScrollActivityAt = SystemClock.uptimeMillis()
-        scheduleFrame()
+        scrollLocally(handle, deltaRows)
     }
 
     private var pageAccumulator = 0
@@ -812,6 +877,9 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         jumpChipCenterX = w - JUMP_CHIP_CENTER_OFFSET_DP * density
         jumpChipCenterY = h - JUMP_CHIP_CENTER_OFFSET_DP * density
         if (h <= 0) return
+        // The IME changes the view height but not a remote grid: re-pan now
+        // rather than on the next output frame.
+        if (followCursorPan()) invalidate()
         if (bitmap == null || w != oldw) {
             if (resizeSettleScheduled) {
                 resizeSettleScheduled = false
@@ -840,6 +908,25 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         val activeSession = session ?: return
         if (width <= 0 || gridHeight <= 0 || !activeSession.terminalAlive) return
         val size = cellSize
+        if (remoteCols > 0) {
+            // The remote side decides the grid. Ask for the size this view
+            // would fit without the keyboard (the IME never resizes a remote
+            // PTY), and render the grid the engine really has.
+            val fitCols = size.columnsFor(width)
+            val fitRows = size.rowsFor(gridHeight + imeInsetBottom())
+            val rescaled = updateRemoteFitScale()
+            val changed = remoteCols != cols || remoteRows != rows
+            cols = remoteCols
+            rows = remoteRows
+            if (gridHeight == height) activeSession.resize(fitCols, fitRows, size.widthPx.roundToInt(), size.heightPx)
+            if (changed || rescaled || force || bitmap == null) {
+                allocateGridBuffers()
+                renderFrame()
+            } else {
+                scheduleFrame()
+            }
+            return
+        }
         val newCols = size.columnsFor(width)
         val newRows = size.rowsFor(gridHeight)
         val changed = newCols != cols || newRows != rows
@@ -895,7 +982,45 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     private fun viewportOffset(): Long =
         session?.withTerminal { GhosttyVt.nativeScrollbar(it)?.get(1) } ?: 0L
 
+    /**
+     * Vertical draw/hit-test offset of the grid: the resize transition plus,
+     * when the engine follows a remote grid taller than the view, a pan that
+     * keeps the cursor on screen.
+     */
     private val gridOffsetY: Float
+        get() = transitionOffsetY + remotePanY
+
+    /** Rows of a taller remote grid hidden above the view, in pixels. */
+    private var remotePanPx = 0
+
+    private val remoteOverflowPx: Int
+        get() = if (remoteCols > 0 && height > 0) (gridHeightPx - height).coerceAtLeast(0) else 0
+
+    private val remotePanY: Float
+        get() = -remotePanPx.coerceIn(0, remoteOverflowPx).toFloat()
+
+    /**
+     * Scrolls a taller remote grid only as far as needed to show the cursor
+     * row, and holds still while the cursor stays in view. Bottom-aligning
+     * instead hid the prompt after `clear` (cursor on the top row) whenever
+     * the IME was up. Returns true when the pan moved.
+     */
+    private fun followCursorPan(): Boolean {
+        val overflow = remoteOverflowPx
+        var pan = remotePanPx.coerceIn(0, overflow)
+        if (overflow > 0 && cursorY in 0 until rows && cellHeight > 0) {
+            val top = cursorY * cellHeight
+            val bottom = top + cellHeight
+            if (top < pan) pan = top
+            if (bottom > pan + height) pan = bottom - height
+            pan = pan.coerceIn(0, overflow)
+        }
+        val moved = pan != remotePanPx
+        remotePanPx = pan
+        return moved
+    }
+
+    private val transitionOffsetY: Float
         get() {
             if (transitionShiftPx == 0f) return 0f
             if (!transitionTimeDriven) {
@@ -952,6 +1077,21 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     }
 
     private val kittyTickRunnable = Runnable { scheduleFrame() }
+
+    /** The session took a remote grid (Rex `size`): render exactly that grid. */
+    internal fun onRemoteGrid(columns: Int, rows: Int) {
+        if (columns == remoteCols && rows == remoteRows) return
+        remoteCols = columns
+        remoteRows = rows
+        updateGridGeometry(force = true)
+    }
+
+    /** A snapshot replaced the terminal: every cell is new. */
+    internal fun onTerminalReplaced() {
+        session?.withTerminal { GhosttyVt.nativeForceFullRepaint(it) }
+        updateGridGeometry(force = true)
+        scheduleFrame()
+    }
 
     internal fun scheduleFrame() {
         if (framePending || !isAttachedToWindow) return
@@ -1119,7 +1259,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             // pure fill cost on an echoed keystroke. Selection handles, kitty
             // layers, smooth transitions and geometry changes need the whole
             // view, so they keep the old full invalidate path.
-            val canPartial = dirtyKind != DIRTY_FULL && rowCount > 0 &&
+            val panMoved = followCursorPan()
+            val canPartial = !panMoved && dirtyKind != DIRTY_FULL && rowCount > 0 &&
                 kittyImages.isEmpty() && !selectionActive &&
                 scrollbarOffset + scrollbarLen >= scrollbarTotal &&
                 transitionShiftPx == 0f &&
@@ -2456,6 +2597,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         private const val MAX_WHEEL_NOTCHES_PER_EVENT = 4
 
         public const val DEFAULT_FONT_SIZE_SP: Float = 14f
+        private const val MIN_REMOTE_FIT_SCALE: Float = 0.35f
 
         public fun measureCellSize(
             typeface: Typeface,

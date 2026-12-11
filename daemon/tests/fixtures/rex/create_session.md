@@ -1,0 +1,5 @@
+# create_session
+- Done (ok): [A] hello(api_revision 41) + session.bootstrap(event_scope=all, attach_session_ids=[]) | session.create {"label":"fx-create-session","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"cwd":"/"}}}}]} | session.attach session:01a26510-fedd-7f02-b8e2-02d3bf949c70 | data.connect(block block:01a26510-fede-7034-a42b-d7cf12ae1853) -> GET /api/data, HELLO(ticket), WELCOME
+- Exact bytes/commands: see the Done line; wire JSON is in create_session.control.jsonl
+- Expected: session_created; block_created is not delivered here (this control connection attaches only after creation, so it appears in later scenarios); the data snapshot shows the shell prompt; one resize APC 80x24 with owner null.
+- Observed: create_session.control.jsonl: session_created x1, block_event:process_changed x2, client_connected x1, client_disconnected x1, session_view_changed x1, block_closed x1, session_destroyed x1 || create_session.data.bin=1484 bytes, rex1 APC types=['resize']

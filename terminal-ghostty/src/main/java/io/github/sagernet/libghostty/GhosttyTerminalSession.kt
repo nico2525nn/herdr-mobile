@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 public class GhosttyTerminalSession private constructor(
     context: Context,
-    options: Options,
+    private val options: Options,
     snapshot: ByteArray?,
 ) {
 
@@ -97,7 +97,7 @@ public class GhosttyTerminalSession private constructor(
     public var transport: Transport? = null
         set(value) {
             field = value
-            if (value != null && columns > 0 && rows > 0) {
+            if (value != null && requestedColumns > 0 && requestedRows > 0) {
                 sentColumns = 0
                 sentRows = 0
                 sentCellWidthPixels = 0
@@ -143,6 +143,22 @@ public class GhosttyTerminalSession private constructor(
     private var attachedView: GhosttyTerminalView? = null
     private var cellWidthPixels = 0
     private var cellHeightPixels = 0
+
+    /** The grid the view asks the remote side for (sent on the transport). */
+    private var requestedColumns = 0
+    private var requestedRows = 0
+
+    /**
+     * The grid the remote terminal really has, when the remote decides it
+     * (Rex: the block owner's size). The engine follows it; the view's own
+     * size is still sent as a request. Null: the engine follows the view.
+     */
+    private var remoteGrid: IntArray? = null
+
+    // Re-applied when a snapshot replaces the terminal.
+    private var lastTheme: GhosttyTheme? = null
+    private var lastDark: Boolean? = null
+    private var lastCursorStyle: GhosttyCursorStyle? = null
 
     private var sentColumns = 0
     @Volatile
@@ -249,6 +265,7 @@ public class GhosttyTerminalSession private constructor(
     }
 
     public fun setColorScheme(dark: Boolean) {
+        lastDark = dark
         val report = withTerminal { GhosttyVt.nativeSetColorScheme(it, dark) }
         if (report != null && report.isNotEmpty()) sendRawInput(report)
     }
@@ -313,6 +330,7 @@ public class GhosttyTerminalSession private constructor(
 
     /** Set the default cursor style (applied until the program changes it). */
     public fun setDefaultCursorStyle(style: GhosttyCursorStyle) {
+        lastCursorStyle = style
         withTerminal { GhosttyVt.nativeSetDefaultCursorStyle(it, style.nativeValue) }
         attachedView?.scheduleFrame()
     }
@@ -353,8 +371,67 @@ public class GhosttyTerminalSession private constructor(
     public fun saveSnapshot(): ByteArray? = withTerminal { GhosttyVt.nativeSnapshotEncode(it) }
 
     public fun resize(columns: Int, rows: Int, cellWidthPixels: Int, cellHeightPixels: Int) {
-        resizeTerminal(columns, rows, cellWidthPixels, cellHeightPixels)
+        requestedColumns = columns
+        requestedRows = rows
+        val grid = remoteGrid
+        if (grid != null) {
+            resizeTerminal(grid[0], grid[1], cellWidthPixels, cellHeightPixels)
+        } else {
+            resizeTerminal(columns, rows, cellWidthPixels, cellHeightPixels)
+        }
         scheduleTransportResize()
+    }
+
+    /**
+     * The remote terminal's real grid (Rex `size`). The engine takes it at
+     * once, so the bytes that follow land on the grid they were written for.
+     */
+    public fun applyRemoteGrid(columns: Int, rows: Int) {
+        if (columns <= 0 || rows <= 0) return
+        remoteGrid = intArrayOf(columns, rows)
+        resizeTerminal(columns, rows, cellWidthPixels, cellHeightPixels)
+        attachedView?.onRemoteGrid(columns, rows) ?: Unit
+    }
+
+    /**
+     * Replaces the whole terminal state with a decoded Ghostty snapshot (Rex
+     * attach, or a re-cut with more history). The transport, theme, cursor
+     * style and the viewport's distance from the live bottom are kept.
+     * Returns false and keeps the old state when the bytes do not decode.
+     */
+    public fun replaceWithSnapshot(snapshot: ByteArray): Boolean {
+        val before = withTerminal { GhosttyVt.nativeScrollbar(it) }
+        val fromBottom = before?.let { (it[0] - it[1] - it[2]).coerceAtLeast(0) } ?: 0L
+        val decoded = GhosttyVt.nativeSnapshotDecode(snapshot, options.reportedVersion, options.terminfoName, this)
+        if (decoded == 0L) return false
+        val old = synchronized(terminalAccess) {
+            val previous = handle
+            handle = decoded
+            previous
+        }
+        if (old != 0L) GhosttyVt.nativeFree(old)
+        withTerminal { terminal ->
+            lastTheme?.let { theme ->
+                GhosttyVt.nativeSetTheme(
+                    terminal,
+                    theme.foreground?.toUInt()?.toLong() ?: -1L,
+                    theme.background?.toUInt()?.toLong() ?: -1L,
+                    theme.cursorColor?.toUInt()?.toLong() ?: -1L,
+                    LongArray(theme.palette.size) { index -> theme.palette[index]?.toUInt()?.toLong() ?: -1L },
+                )
+            }
+            // No report to the program: this is a local re-render.
+            lastDark?.let { GhosttyVt.nativeSetColorScheme(terminal, it) }
+            lastCursorStyle?.let { GhosttyVt.nativeSetDefaultCursorStyle(terminal, it.nativeValue) }
+            if (fromBottom > 0) GhosttyVt.nativeScroll(terminal, -fromBottom.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            drainEvents(terminal)
+        }
+        // The decoded grid is the remote one until a size record says more.
+        this.columns = 0
+        this.rows = 0
+        remoteGrid?.let { grid -> resizeTerminal(grid[0], grid[1], cellWidthPixels, cellHeightPixels) }
+        attachedView?.onTerminalReplaced()
+        return true
     }
 
     // Resizing to a size the terminal is only going to hold for the length of a
@@ -378,7 +455,7 @@ public class GhosttyTerminalSession private constructor(
         // zsh erases its end-of-line mark by printing COLUMNS-1 spaces and a
         // carriage return, so a prompt printed before the shell learns the
         // real width leaves the mark on screen.
-        if (columns != sentColumns) {
+        if (requestedColumns != sentColumns) {
             if (resizeSendScheduled) {
                 resizeSendScheduled = false
                 mainHandler.removeCallbacks(resizeSendRunnable)
@@ -393,17 +470,22 @@ public class GhosttyTerminalSession private constructor(
 
     private fun sendTransportResize() {
         val currentTransport = transport ?: return
-        if (columns == sentColumns && rows == sentRows &&
+        if (requestedColumns == sentColumns && requestedRows == sentRows &&
             cellWidthPixels == sentCellWidthPixels && cellHeightPixels == sentCellHeightPixels
         ) {
             return
         }
-        sentColumns = columns
-        sentRows = rows
+        sentColumns = requestedColumns
+        sentRows = requestedRows
         sentCellWidthPixels = cellWidthPixels
         sentCellHeightPixels = cellHeightPixels
         try {
-            currentTransport.sendResize(columns, rows, columns * cellWidthPixels, rows * cellHeightPixels)
+            currentTransport.sendResize(
+                requestedColumns,
+                requestedRows,
+                requestedColumns * cellWidthPixels,
+                requestedRows * cellHeightPixels,
+            )
         } catch (e: Exception) {
             Log.e(TAG, "transport send resize failed", e)
             if (!isFinished) finish(-1)
@@ -411,6 +493,7 @@ public class GhosttyTerminalSession private constructor(
     }
 
     public fun setTheme(theme: GhosttyTheme) {
+        lastTheme = theme
         selectionBackground = theme.selectionBackground
         selectionForeground = theme.selectionForeground
         withTerminal {
