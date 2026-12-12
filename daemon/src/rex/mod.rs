@@ -43,6 +43,42 @@ pub struct BlockFacts {
     /// Foreground process name, from `process_changed`.
     pub foreground: Option<String>,
     pub title: Option<String>,
+    /// The shell's directory from OSC 7 (`pwd_changed`), when it reports one.
+    pub pwd: Option<String>,
+    /// The foreground process's directory, from `process_changed`.
+    pub process_cwd: Option<String>,
+}
+
+impl BlockFacts {
+    /// Where the pane works: the shell's own report first, then the process's.
+    pub fn cwd(&self) -> Option<&str> {
+        self.pwd.as_deref().or(self.process_cwd.as_deref())
+    }
+}
+
+/// The path of an OSC 7 `file://host/path` URL (percent-decoded), or the
+/// value itself when it is already a path.
+pub fn path_of_pwd(pwd: &str) -> Option<String> {
+    let rest = match pwd.strip_prefix("file://") {
+        Some(rest) => &rest[rest.find('/')?..],
+        None if pwd.starts_with('/') => pwd,
+        None => return None,
+    };
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(&rest[i + 1..i + 3], 16) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
 }
 
 #[derive(Default)]
@@ -176,8 +212,33 @@ impl RexBackend {
                 }
                 "process_changed" => {
                     let name = payload.pointer("/foreground/name").and_then(Value::as_str).map(str::to_owned);
-                    if let Ok(mut hub) = self.hub.lock() {
-                        hub.facts.entry(block_id).or_default().foreground = name;
+                    let cwd = payload.pointer("/foreground/cwd").and_then(Value::as_str).map(str::to_owned);
+                    let moved = if let Ok(mut hub) = self.hub.lock() {
+                        let facts = hub.facts.entry(block_id).or_default();
+                        facts.foreground = name;
+                        let before = facts.cwd().map(str::to_owned);
+                        facts.process_cwd = cwd;
+                        before.as_deref() != facts.cwd()
+                    } else {
+                        false
+                    };
+                    // Tab names show the directory: refetch when it changes.
+                    if moved {
+                        self.publish_required();
+                    }
+                }
+                "pwd_changed" => {
+                    let pwd = payload.get("pwd").and_then(Value::as_str).and_then(path_of_pwd);
+                    let moved = if let Ok(mut hub) = self.hub.lock() {
+                        let facts = hub.facts.entry(block_id).or_default();
+                        let before = facts.cwd().map(str::to_owned);
+                        facts.pwd = pwd;
+                        before.as_deref() != facts.cwd()
+                    } else {
+                        false
+                    };
+                    if moved {
+                        self.publish_required();
                     }
                 }
                 "title_changed" => {
@@ -265,8 +326,11 @@ impl RexBackend {
                     .await
                 {
                     let name = process.pointer("/foreground/name").and_then(Value::as_str).map(str::to_owned);
+                    let cwd = process.pointer("/foreground/cwd").and_then(Value::as_str).map(str::to_owned);
                     if let Ok(mut hub) = self.hub.lock() {
-                        hub.facts.entry(block_id.clone()).or_default().foreground = name;
+                        let facts = hub.facts.entry(block_id.clone()).or_default();
+                        facts.foreground = name;
+                        facts.process_cwd = cwd;
                     }
                 }
             }
@@ -667,7 +731,7 @@ pub fn build_snapshot(
                     title: block_facts.and_then(|f| f.title.clone()),
                     agent: agent_name(block_facts),
                     status,
-                    cwd: None,
+                    cwd: block_facts.and_then(|f| f.cwd().map(str::to_owned)),
                     terminal_id: Some(block_id.clone()),
                     focused: focused_block == Some(block_id.as_str()),
                     revision: 0,
@@ -692,7 +756,8 @@ pub fn build_snapshot(
             id: session_id,
             label,
             path: None,
-            home: None,
+            // The phone names tabs by directory and shows this as `~`.
+            home: std::env::var("HOME").ok().filter(|home| !home.is_empty()),
             number: number as i64 + 1,
             status,
             // Rex has no server-wide focused session; the phone keeps its own.
@@ -708,6 +773,16 @@ pub fn build_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn osc7_urls_become_paths() {
+        assert_eq!(path_of_pwd("file:///tmp").as_deref(), Some("/tmp"));
+        assert_eq!(path_of_pwd("file://nico/home/nico/dev/my%20app").as_deref(), Some("/home/nico/dev/my app"));
+        assert_eq!(path_of_pwd("/srv").as_deref(), Some("/srv"));
+        assert_eq!(path_of_pwd("relative"), None);
+        let facts = BlockFacts { pwd: Some("/a".into()), process_cwd: Some("/b".into()), ..Default::default() };
+        assert_eq!(facts.cwd(), Some("/a"), "the shell's own report wins");
+    }
 
     #[test]
     fn rex_default_window_labels_become_numbered_tabs() {
@@ -766,8 +841,9 @@ mod tests {
             record: Some(json!({"state": "working", "app": "claude-code"})),
             foreground: Some("node".into()),
             title: Some("t".into()),
+            ..Default::default()
         });
-        facts.insert("block:a".to_owned(), BlockFacts { record: None, foreground: Some("bash".into()), title: None });
+        facts.insert("block:a".to_owned(), BlockFacts { foreground: Some("bash".into()), process_cwd: Some("/tmp".into()), ..Default::default() });
         let snapshot = build_snapshot(7, &[(json!({"session_id": "session:s", "label": "probe"}), view())], &facts, &HashMap::new());
         assert_eq!(snapshot.seq, 7);
         let ws = &snapshot.workspaces[0];

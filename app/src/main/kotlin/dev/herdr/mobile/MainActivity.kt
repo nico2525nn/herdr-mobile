@@ -428,7 +428,13 @@ private fun AppNav(
                     }
                     composable<SettingsRoute> {
                         val vm: SettingsViewModel = viewModel(
-                            factory = SettingsViewModel.Factory(container.settingsRepository),
+                            factory = SettingsViewModel.Factory(
+                                container.settingsRepository,
+                                object : dev.herdr.mobile.feature.settings.DaemonUpdates {
+                                    override suspend fun status() = container.client.daemonUpdateStatus()
+                                    override suspend fun run() = container.client.runDaemonUpdate()
+                                },
+                            ),
                         )
                         SettingsScreen(viewModel = vm, modifier = Modifier.padding(padding))
                     }

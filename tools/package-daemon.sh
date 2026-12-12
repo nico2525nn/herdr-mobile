@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-$ROOT/build/herdr-mobile-daemon-linux-x86_64.tar.gz}"
 mkdir -p "$(dirname "$OUT")"
-( cd "$ROOT/daemon" && cargo build --release --offline )
+# The release the binary reports to the in-app update check.
+RELEASE="${HERDR_MOBILE_RELEASE:-$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || git -C "$ROOT" describe --tags --abbrev=0)}"
+( cd "$ROOT/daemon" && HERDR_MOBILE_RELEASE="$RELEASE" cargo build --release --offline )
+echo "daemon release: $RELEASE"
 tar --owner=0 --group=0 --numeric-owner -C "$ROOT/daemon/target/release" -czf "$OUT" herdr-mobile-daemon
 sha256sum "$OUT"

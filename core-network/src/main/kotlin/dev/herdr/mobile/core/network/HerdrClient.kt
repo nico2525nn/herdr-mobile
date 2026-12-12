@@ -59,10 +59,11 @@ class HerdrClient(
     private val endpointProvider: DaemonEndpointProvider,
     externalScope: CoroutineScope,
     http: OkHttpClient? = null,
+    rexImages: RexImageSource? = null,
 ) : HerdrSession {
 
     private val scope = CoroutineScope(externalScope.coroutineContext)
-    private val transport: DaemonTransport = HttpDaemonTransport.create(endpointProvider, http)
+    private val transport: DaemonTransport = HttpDaemonTransport.create(endpointProvider, http, rexImages)
     private val clock: LinkClock = SystemLinkClock
     private val linkState = LinkState(clock)
     private val sync = SnapshotSync(linkState, transport, clock)
@@ -198,6 +199,10 @@ class HerdrClient(
 
     /** Run the install; returns the updater's own log on success. */
     override suspend fun runHerdrUpdate(): String = commands.runHerdrUpdate()
+
+    override suspend fun daemonUpdateStatus() = commands.daemonUpdateStatus()
+
+    override suspend fun runDaemonUpdate(): String = commands.runDaemonUpdate()
 
     // -- One-shot connection test for Settings ---------------------------------------------
 

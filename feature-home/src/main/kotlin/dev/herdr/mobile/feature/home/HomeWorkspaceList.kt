@@ -203,7 +203,7 @@ private fun RoutedWorkspaceCard(
                 HomeTabMenuTarget(
                     workspaceId = workspace.id,
                     tabId = tab.id,
-                    label = tab.displayLabel,
+                    label = tab.displayLabel(workspace.home),
                     anchor = pressWindow.anchorFrom(screenOrigin),
                     targetGeneration = targetGeneration,
                 ),
@@ -243,7 +243,7 @@ internal fun WorkspaceCard(
             ChipFlightSource(
                 key = ChipFlightKeys.tab(tab.id),
                 bounds = bounds,
-                label = if (harness != null) "${tab.displayLabel} · $harness" else tab.displayLabel,
+                label = tab.displayLabel(workspace.home).let { name -> if (harness != null) "$name · $harness" else name },
                 status = tab.status,
                 fill = chipFill,
                 content = chipContent,
@@ -291,7 +291,7 @@ internal fun WorkspaceCard(
                     workspace.tabs.forEach { tab ->
                         var chipOrigin by remember(tab.id) { mutableStateOf(Offset.Zero) }
                         PeerTabChip(
-                            label = tab.displayLabel,
+                            label = tab.displayLabel(workspace.home),
                             subtitle = tab.harnessNames.joinToString(",").takeIf { it.isNotEmpty() },
                             status = tab.status,
                             onClick = {

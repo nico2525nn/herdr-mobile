@@ -1,5 +1,48 @@
 # Changelog
 
+## 2.8.0-beta.6 — 2026-12-12
+
+Rex traffic, measured on live Rex panes through a Rex-only daemon.
+
+- Rex streams are zstd-compressed: one stream per connection, each frame
+  flushed, so a redraw costs a few bytes once its screen has been sent. A
+  one-byte frame (a keystroke echo) goes raw: zstd lost its match history
+  after a flushed one-byte block (the next redraw cost 164 B, not 11 B).
+  Recorded streams: a Codex answer 12% of raw (per-frame zlib 49%), a shell
+  session 8.6%, worst frame 0.6 ms to compress. The phone decodes with the
+  vendored zstd 1.5.7 decoder (BSD, `core-network`); an older app or daemon
+  stays uncompressed.
+- The first snapshot carries 150 history rows, not 1000; scrolling up asks
+  for 1k, 4k, 16k, then everything. A re-cut rides the stream's dictionary:
+  1000 rows cost 896 B, all 3410 rows 1351 B.
+- Snapshots carry only the images visible on screen. The OMP pane's 8 MB
+  were 18 virtual images no longer on screen; its snapshot went from
+  8.47 MB (159 KB compressed) to 248 KB raw, 23 KB on the wire. The cut
+  trims history by peeling pages off an image-free copy instead of a binary
+  search that re-encoded the history per probe: 700 ms to 167 ms on OMP.
+- Visible images travel beside the snapshot: the snapshot keeps their
+  placements with zeroed pixels, the phone fills them from a day-long disk
+  cache (64 MB) or asks the daemon, which sends a WebP (q80) or the
+  program's own PNG, whichever is smaller. A 480x270 photo: 303,678 B with
+  zstd alone, 8,362 B beside the snapshot, 739 B from the cache. Images that
+  arrive while a pane is open still stream raw (zstd).
+- PNG images (Kitty `f=100`, the common kind) reach the daemon's mirror: it
+  had no PNG decoder, so every re-cut lost them.
+- Tabs without a label are named by their directory (`~`, `tmp`) from the
+  shell's OSC 7 or the foreground process.
+- Settings > Connection > Daemon shows the daemon's release and installs a
+  newer one: checked against the GitHub release digest, swapped in place,
+  restarted by systemd. Only a daemon that is the main process of a
+  restarting systemd unit offers it.
+- `tools/rex-smoke.sh`: a private Rex server and a Rex-only daemon, checked
+  over the wire (compression, echo, history re-cut, resize, side images).
+- Verified: `tools/check.sh`; connected Terminal 20 / terminal-ghostty 7 /
+  Home 5 / Settings 3 (0 failures); `tools/ci.sh` passed with the live
+  session unchanged; `tools/rex-smoke.sh` 10/10; on the AVD against live Rex
+  panes: OMP, shell output, keyboard resize, history ladder, a photo and a
+  PNG screenshot from the side channel and from the cache; the self-update
+  on a transient systemd unit (beta.4 build to the published beta.5).
+
 ## 2.8.0-beta.5 — 2026-12-12
 
 Rex scrolling, measured on live Codex and OpenCode panes (560 px and 280 px

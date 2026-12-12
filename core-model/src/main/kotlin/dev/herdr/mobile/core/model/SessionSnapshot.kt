@@ -63,7 +63,16 @@ data class Tab(
     val panes: List<Pane> = emptyList(),
 ) {
     val displayLabel: String
-        get() = label.takeIf { it.isNotBlank() } ?: "#$number"
+        get() = displayLabel(home = null)
+
+    /**
+     * The label, else the active pane's directory (`~` for [home], else its
+     * last component), else `#number`. Unlabelled shell tabs were all "#1".
+     */
+    fun displayLabel(home: String?): String =
+        label.takeIf { it.isNotBlank() }
+            ?: activePane?.cwd?.let { directoryName(it, home) }
+            ?: "#$number"
 
     /**
      * Distinct harness names across panes (codex, omp, …), for the "label ·
@@ -114,6 +123,17 @@ data class HerdrInfo(
     val version: String? = null,
     val protocol: Int? = null,
     val binary: String? = null,
+)
+
+/** The connected daemon's release and the newest one it can install over itself. */
+@Serializable
+data class DaemonUpdate(
+    val currentVersion: String? = null,
+    val latestVersion: String? = null,
+    val updateAvailable: Boolean = false,
+    /** A systemd service that restarts: the only setup the in-app update works in. */
+    val supervised: Boolean = false,
+    val error: String? = null,
 )
 
 /** Daemon-verified Herdr update state: absent latestVersion means up to date or unknown. */
@@ -193,4 +213,13 @@ fun fnv1a64Hex(bytes: ByteArray): String {
         hash *= 0x100000001b3L
     }
     return hash.toULong().toString(16).padStart(16, '0')
+}
+
+/** `~` for [home], else the last path component (`/` for the root). */
+fun directoryName(path: String, home: String?): String? {
+    val trimmed = path.trimEnd('/')
+    if (path.isBlank()) return null
+    if (trimmed.isEmpty()) return "/"
+    if (home != null && trimmed == home.trimEnd('/')) return "~"
+    return trimmed.substringAfterLast('/')
 }

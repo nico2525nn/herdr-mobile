@@ -116,4 +116,10 @@ internal class SessionCommands(
     /** Run the install; returns the updater's own log on success. */
     suspend fun runHerdrUpdate(): String =
         withContext(Dispatchers.IO) { api().runHerdrUpdate() }
+
+    suspend fun daemonUpdateStatus() =
+        withContext(Dispatchers.IO) { api().daemonUpdateStatus() }
+
+    suspend fun runDaemonUpdate(): String =
+        withContext(Dispatchers.IO) { api().runDaemonUpdate() }
 }

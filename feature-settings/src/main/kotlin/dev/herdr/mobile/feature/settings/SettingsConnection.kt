@@ -44,6 +44,7 @@ internal fun LazyListScope.settingsConnectionSection(
     settings: AppSettings,
     testResult: ConnectionTestResult?,
     testing: Boolean,
+    daemonUpdate: DaemonUpdateState,
     onEditProfile: (HostProfile) -> Unit,
     onAddProfile: () -> Unit,
     viewModel: SettingsViewModel,
@@ -97,8 +98,56 @@ internal fun LazyListScope.settingsConnectionSection(
                 summary = testSummary(testResult),
                 onTest = { viewModel.testConnection() },
             )
+            if (daemonUpdate != DaemonUpdateState.Unknown) {
+                DaemonUpdateRow(
+                    state = daemonUpdate,
+                    onCheck = { viewModel.checkDaemonUpdate() },
+                    onUpdate = { viewModel.runDaemonUpdate() },
+                )
+            }
         }
     }
+}
+
+/** The daemon's release, and the in-app update when a newer one exists. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DaemonUpdateRow(
+    state: DaemonUpdateState,
+    onCheck: () -> Unit,
+    onUpdate: () -> Unit,
+) {
+    val ready = (state as? DaemonUpdateState.Ready)?.update
+    val canUpdate = ready != null && ready.updateAvailable && ready.supervised
+    SettingsRow(
+        headline = "Daemon",
+        supporting = when (state) {
+            DaemonUpdateState.Unknown, DaemonUpdateState.Checking -> "Checking for updates"
+            is DaemonUpdateState.Installing -> "Installing ${state.version ?: "the update"}"
+            is DaemonUpdateState.Installed -> "Updated to ${state.version}; the daemon is restarting"
+            is DaemonUpdateState.Failed -> "Update failed: ${state.detail}"
+            is DaemonUpdateState.Ready -> {
+                val update = state.update
+                val current = update.currentVersion ?: "unknown version"
+                when {
+                    update.updateAvailable && update.supervised -> "$current, ${update.latestVersion} available"
+                    update.updateAvailable -> "${update.latestVersion} available; not a restarting systemd service, update with install.sh"
+                    update.error != null -> "$current, update check failed"
+                    else -> "$current, up to date"
+                }
+            }
+        },
+        onClick = if (canUpdate) onUpdate else onCheck,
+        trailing = {
+            when {
+                state is DaemonUpdateState.Checking || state is DaemonUpdateState.Installing ->
+                    LoadingIndicator(modifier = Modifier.size(32.dp))
+                canUpdate -> TextButton(onClick = onUpdate) { Text("Update") }
+                state is DaemonUpdateState.Installed -> Unit
+                else -> SettingsValue("Check")
+            }
+        },
+    )
 }
 
 /**

@@ -145,7 +145,10 @@ if [ -d "$ROOT/daemon/vendor" ]; then
 fi
 
 echo "== building release (offline)"
-( cd "$WORK/daemon" && cargo build --release --offline )
+# The service clone's own git history is not this repo's: name the release
+# from here (the in-app daemon update compares it with GitHub releases).
+RELEASE="$(git -C "$ROOT" describe --tags --abbrev=0 2>/dev/null || echo unknown)"
+( cd "$WORK/daemon" && HERDR_MOBILE_RELEASE="$RELEASE" cargo build --release --offline )
 
 [ -x "$BIN" ] || die "binary missing after build: $BIN"
 

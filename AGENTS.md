@@ -47,7 +47,8 @@ Compose UI (Home / Terminal / Settings)
               -> TUI backend: Herdr NDJSON socket + `herdr terminal session control`
               -> core backend: herdr-core JSON-RPC / framed socket
               -> rex backend (beta): Rex control WS + data stream,
-                 daemon-side libghostty mirror, snapshot prelude
+                 daemon-side libghostty mirror, snapshot prelude,
+                 zstd stream, visible images beside the snapshot
 ```
 
 - `MainActivity` -> `HerdrApp` -> `AppContainer` owns the singleton
@@ -79,7 +80,7 @@ Compose UI (Home / Terminal / Settings)
 |---|---|
 | `app/` | Android shell, navigation, manual DI, DataStore/Keystore settings, notification relay, foreground monitor |
 | `core-model/` | Pure JVM wire DTOs, snapshot reducer, settings model, agent matrix, terminal protocol |
-| `core-network/` | OkHttp REST/WS, link lifecycle, snapshot sync, terminal socket, daemon API |
+| `core-network/` | OkHttp REST/WS, link lifecycle, snapshot sync, terminal socket, daemon API, zstd decoder JNI (`vendor/zstd`), Rex side-image cache |
 | `core-designsystem/` | Material3 theme, status tokens/dots/chips, settings rows, reorder math, `UiMessage` |
 | `feature-home/` | Workspace/tab overview, create/rename/close/reorder commands, update pill |
 | `feature-terminal/` | Terminal chrome, rails, input panels, attach/retarget/scroll state machine |
@@ -90,7 +91,7 @@ Compose UI (Home / Terminal / Settings)
 | `notifications/` | Channels, semantic filters, stable IDs, deep-link intents |
 | `testing/` | Shared test-only fakes; never imported by production code |
 | `baselineprofile/` | Macrobenchmark generator for the committed startup profile |
-| `daemon/` | Rust bridge: `api.rs`, `cache.rs`, `events.rs`, `terminal.rs`, `herdr/`, `herdrcore/`, `rex/`, `ghostty.rs` (FFI to the vendored static libghostty-vt in `daemon/vendor/`) |
+| `daemon/` | Rust bridge: `api.rs`, `cache.rs`, `events.rs`, `terminal.rs`, `herdr/`, `herdrcore/`, `rex/`, `ghostty.rs`, `self_update.rs` (in-app daemon update) (FFI to the vendored static libghostty-vt in `daemon/vendor/`) |
 | `tools/` | Check, isolated smoke, agent matrix, daemon package/deploy, JNI check |
 | `docs/` | Terminal-engine and SSH protocol notes; `CHANGELOG.md` records regressions |
 
@@ -112,6 +113,9 @@ tools/check.sh
 ./gradlew :feature-home:connectedDebugAndroidTest :feature-settings:connectedDebugAndroidTest
 ./gradlew :terminal-ghostty:connectedDebugAndroidTest
 cd daemon && cargo test --release --offline
+
+# Rex wire smoke (private Rex server + Rex-only daemon :8798)
+tools/rex-smoke.sh
 
 # Isolated device smoke (private herdr-ci session + daemon :8799)
 tools/ci.sh
@@ -172,7 +176,11 @@ instrumented suites are not run, and APKs are not signed.
   elsewhere. The Rex backend has its own stream: `RexBackend::publish` and
   `subscribe_with_cursor` share the hub mutex the same way.
 - Rex terminal bridge: the mirror is always fed; the decision to forward or to
-  re-cut a snapshot (`encode_trimmed`) is made under the same lock. A full phone
+  re-cut a snapshot (`encode_for_phone`) is made under the same lock. With
+  `compress=zstd` every binary frame after `ready` is a chunk of one zstd
+  stream per connection; compress in the writer, in send order, and never
+  drop a compressed frame (the phone's decoder would desync). One-byte
+  frames stay raw. A full phone
   queue switches to a re-cut that keeps the history rows the phone last asked
   for. Rex panes scroll locally; `scroll`/`host_scroll` are ignored.
 - Keep decision logic in pure modules (`scroll_policy.rs`, reducer/agent matrix)
@@ -195,8 +203,9 @@ instrumented suites are not run, and APKs are not signed.
 
 - `core-model` is pure JVM; do not add Android/Compose dependencies.
 - `:testing` is test-only; put cross-module fakes there.
-- Never edit vendored `terminal-ghostty/vendor/**`, generated baseline profiles by
-  hand, or `daemon/target/`.
+- Never edit vendored `terminal-ghostty/vendor/**`, `core-network/vendor/zstd/**`,
+  generated baseline profiles by hand, or `daemon/target/`. The phone's zstd
+  decoder and the daemon's `zstd-sys` stay on the same zstd release.
 - `SettingsKeys` strings are on-disk names; renaming drops user data.
   `ConnectionTargetKey` must contain only transport-affecting fields.
 - Raw secrets live in the Android Keystore, never DataStore/UI/logs. Profile
@@ -224,6 +233,7 @@ instrumented suites are not run, and APKs are not signed.
 | `docs/terminal-engine.md` | Authoritative engine/attach/scroll/read-ack notes |
 | `CHANGELOG.md` | Historical bug classes and verification evidence |
 | `tools/ci.sh` | Only safe on-device smoke entry point |
+| `tools/rex-smoke.sh` | Rex wire smoke against a private Rex server |
 | `.github/workflows/ci.yml` | CI jobs and API/ABI matrix |
 
 ## Runtime/Tooling Preferences
@@ -258,6 +268,7 @@ instrumented suites are not run, and APKs are not signed.
 | Rust | inline `#[cfg(test)]` in `daemon/src/**`; `cargo test --release --offline` |
 | Local gate | `tools/check.sh` (JVM + native + JNI + Rust, offline) |
 | Device smoke | `tools/ci.sh` (private Herdr session/daemon, screenshots/uiautomator) |
+| Rex smoke | `tools/rex-smoke.sh` (private Rex server, Rex-only daemon, wire checks) |
 | CI | Push/PR: Kotlin/JVM, Rust, release/lint/JNI/32-bit ABI checks; dispatch: API 29/33/37 smoke |
 
 - Use JUnit 4 + `kotlinx-coroutines-test`; set/reset Main dispatcher and advance

@@ -33,6 +33,6 @@ internal class RexHistoryLadder(initial: Int = dev.herdr.mobile.core.network.Ter
 
     companion object {
         /** The last rung is "all of it": the daemon caps at its full mirror. */
-        val RUNGS = intArrayOf(4_000, 16_000, 1_000_000)
+        val RUNGS = intArrayOf(1_000, 4_000, 16_000, 1_000_000)
     }
 }

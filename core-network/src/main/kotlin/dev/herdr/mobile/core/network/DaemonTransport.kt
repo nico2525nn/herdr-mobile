@@ -46,6 +46,7 @@ internal class HttpDaemonTransport(
     private val provider: DaemonEndpointProvider,
     private val http: OkHttpClient,
     private val restHttp: OkHttpClient,
+    private val rexImages: RexImageSource? = null,
 ) : DaemonTransport {
 
     override suspend fun open(): DaemonEndpoint = provider.open()
@@ -75,7 +76,7 @@ internal class HttpDaemonTransport(
         takeover: Boolean,
         scope: CoroutineScope,
     ): TerminalConnection =
-        TerminalSocket(http, endpoint, paneId, cols, rows, takeover, scope).also { it.connect() }
+        TerminalSocket(http, endpoint, paneId, cols, rows, takeover, scope, images = rexImages).also { it.connect() }
 
     companion object {
         /**
@@ -84,7 +85,11 @@ internal class HttpDaemonTransport(
          * REST calls (health/snapshot/refetch) must never share the WebSocket client's
          * infinite readTimeout: a stalled daemon would hang them forever with no recovery.
          */
-        fun create(provider: DaemonEndpointProvider, http: OkHttpClient? = null): HttpDaemonTransport {
+        fun create(
+            provider: DaemonEndpointProvider,
+            http: OkHttpClient? = null,
+            rexImages: RexImageSource? = null,
+        ): HttpDaemonTransport {
             val socketHttp = http ?: OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -101,7 +106,7 @@ internal class HttpDaemonTransport(
                     .writeTimeout(10, TimeUnit.SECONDS)
                     .retryOnConnectionFailure(true)
                     .build()
-            return HttpDaemonTransport(provider, socketHttp, restHttp)
+            return HttpDaemonTransport(provider, socketHttp, restHttp, rexImages)
         }
     }
 }

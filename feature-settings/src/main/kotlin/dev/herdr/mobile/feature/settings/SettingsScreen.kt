@@ -71,6 +71,7 @@ fun SettingsScreen(
             settings = settings,
             testResult = ui.testResult,
             testing = ui.testing,
+            daemonUpdate = ui.daemonUpdate,
             onEditProfile = { editingProfileId = it.id },
             onAddProfile = { showAddProfile = true },
             viewModel = viewModel,
