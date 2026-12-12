@@ -652,8 +652,14 @@ impl Terminal {
     /// `image_cap` bytes). With `lift_images`, those images keep their
     /// placements but travel beside the snapshot (see
     /// [Terminal::lift_visible_images]). The mirror itself is not modified.
+    #[cfg(test)]
     pub fn encode_for_phone(&self, min_history_rows: usize, image_cap: u64, lift_images: bool) -> Result<PhoneCut, GhosttyError> {
-        let full = self.encode()?;
+        Self::cut_for_phone(&self.encode()?, min_history_rows, image_cap, lift_images)
+    }
+
+    /// [Terminal::encode_for_phone] from an already encoded snapshot: only the
+    /// encode needs the mirror (and its lock); the cut works on copies.
+    pub fn cut_for_phone(full: &[u8], min_history_rows: usize, image_cap: u64, lift_images: bool) -> Result<PhoneCut, GhosttyError> {
         #[cfg(has_ghostty)]
         unsafe {
             let target = min_history_rows.max(1);
@@ -663,7 +669,7 @@ impl Terminal {
             // (a getter per page, no encoding). The binary search this
             // replaces re-encoded the history per probe: 450 of a 700 ms cut
             // on a 17k-row OMP pane.
-            let probe = Terminal::decode_with(&full, Some(1))?;
+            let probe = Terminal::decode_with(full, Some(1))?;
             let limit = if probe.history_rows <= target {
                 None
             } else {
@@ -680,7 +686,7 @@ impl Terminal {
                     },
                 }
             };
-            let mut copy = Terminal::decode(&full)?.terminal;
+            let mut copy = Terminal::decode(full)?.terminal;
             if let Some(limit) = limit {
                 copy.set_history_limit(limit)?;
             }

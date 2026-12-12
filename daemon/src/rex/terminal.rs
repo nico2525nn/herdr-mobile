@@ -379,13 +379,23 @@ pub async fn bridge(
                         }
                     }
                     let started = std::time::Instant::now();
-                    let cut = {
-                        let mut guard = shared.lock().unwrap();
-                        let snapshot = guard.mirror.encode_for_phone(rows, PHONE_IMAGE_CAP, lift);
-                        guard.resync = None;
-                        (snapshot, guard.size, guard.owner.clone())
+                    // Off the runtime threads, and the lock held for the encode
+                    // only: the data reader feeds the mirror under it.
+                    let mirror = shared.clone();
+                    let Ok((snapshot, (cols, rows_now), owner)) = tokio::task::spawn_blocking(move || {
+                        let (full, size, owner) = {
+                            let mut guard = mirror.lock().unwrap();
+                            let full = guard.mirror.encode();
+                            guard.resync = None;
+                            (full, guard.size, guard.owner.clone())
+                        };
+                        let cut = full.and_then(|full| Terminal::cut_for_phone(&full, rows, PHONE_IMAGE_CAP, lift));
+                        (cut, size, owner)
+                    })
+                    .await
+                    else {
+                        break;
                     };
-                    let (snapshot, (cols, rows_now), owner) = cut;
                     let (snapshot, kept, images) = match snapshot {
                         Ok(cut) => (cut.bytes, cut.history_rows, cut.images),
                         Err(error) => {
@@ -430,12 +440,14 @@ pub async fn bridge(
                     {
                         break;
                     }
+                    // One item per image id: two ids with the same pixels share a
+                    // hash, and each needs its own fill.
+                    let items: Vec<Value> = hashed
+                        .iter()
+                        .map(|(hash, image)| json!({"id": image.id, "hash": hash, "width": image.width, "height": image.height}))
+                        .collect();
                     lifted = hashed.into_iter().collect();
-                    if !lifted.is_empty() {
-                        let items: Vec<Value> = lifted
-                            .iter()
-                            .map(|(hash, image)| json!({"id": image.id, "hash": hash, "width": image.width, "height": image.height}))
-                            .collect();
+                    if !items.is_empty() {
                         if sink.send(Message::Text(json!({"type": "images", "items": items}).to_string().into())).await.is_err() {
                             break;
                         }
