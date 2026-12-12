@@ -48,9 +48,25 @@ data class HomeUiState(
         }
 }
 
+/** Reads and switches the active connection's backend (the Home title menu). */
+interface BackendChoice {
+    val backend: StateFlow<dev.herdr.mobile.core.model.BackendMode>
+    suspend fun choose(mode: dev.herdr.mobile.core.model.BackendMode)
+}
+
 class HomeViewModel(
     private val client: HerdrSession,
+    private val backendChoice: BackendChoice? = null,
 ) : ViewModel() {
+    /** Null when this screen cannot switch backends (no settings behind it). */
+    val backend: StateFlow<dev.herdr.mobile.core.model.BackendMode>? = backendChoice?.backend
+
+    fun chooseBackend(mode: dev.herdr.mobile.core.model.BackendMode) {
+        val choice = backendChoice ?: return
+        if (choice.backend.value == mode) return
+        viewModelScope.launch { choice.choose(mode) }
+    }
+
     private val _message = kotlinx.coroutines.flow.MutableStateFlow<UiMessage?>(null)
     val message: StateFlow<UiMessage?> = _message
     private val _reorderReset = kotlinx.coroutines.flow.MutableStateFlow(0L)
@@ -190,9 +206,12 @@ class HomeViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
-    class Factory(private val client: HerdrClient) : ViewModelProvider.Factory {
+    class Factory(
+        private val client: HerdrClient,
+        private val backendChoice: BackendChoice? = null,
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            HomeViewModel(client) as T
+            HomeViewModel(client, backendChoice) as T
     }
 }

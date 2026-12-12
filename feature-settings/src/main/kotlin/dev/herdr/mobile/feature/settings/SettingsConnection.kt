@@ -50,11 +50,7 @@ internal fun LazyListScope.settingsConnectionSection(
 ) {
     val activeProfile = settings.hostProfiles.firstOrNull { it.id == settings.activeProfileId }
         ?: settings.hostProfiles.firstOrNull()
-    val backendMode = if (settings.transportMode == TransportMode.SSH) {
-        activeProfile?.backendMode ?: BackendMode.TUI
-    } else {
-        settings.directBackendMode
-    }
+    val backendMode = settings.activeBackendMode
     item(key = "connection") {
         SettingsSection(title = "Connection") {
             EnumRow(

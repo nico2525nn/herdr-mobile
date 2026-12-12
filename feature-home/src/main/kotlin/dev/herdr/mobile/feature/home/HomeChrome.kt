@@ -16,9 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -27,6 +31,10 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +48,7 @@ import dev.herdr.mobile.core.designsystem.HerdrPageGutter
 import dev.herdr.mobile.core.designsystem.HerdrTextInset
 import dev.herdr.mobile.core.designsystem.ScreenHeader
 import dev.herdr.mobile.core.designsystem.rememberElapsedSeconds
+import dev.herdr.mobile.core.model.BackendMode
 import dev.herdr.mobile.core.model.ConnectionState
 
 /**
@@ -61,6 +70,8 @@ internal fun HomeHeader(
     error: String?,
     onStatusClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    backend: BackendMode? = null,
+    onSelectBackend: ((BackendMode) -> Unit)? = null,
 ) {
     val busy = connection == ConnectionState.CONNECTING ||
         connection == ConnectionState.RECONNECTING
@@ -81,7 +92,45 @@ internal fun HomeHeader(
         workspaceCount == 1 -> "1 workspace · $tabs"
         else -> "$workspaceCount workspaces · $tabs"
     }
-    ScreenHeader(title = "Herdr", modifier = modifier) {
+    // The title names the backend and switches it: the same setting as
+    // Settings > Backend, one tap away.
+    var backendMenu by remember { mutableStateOf(false) }
+    val choosable = backend != null && onSelectBackend != null
+    ScreenHeader(
+        title = backend?.title ?: BackendMode.TUI.title,
+        modifier = modifier,
+        onTitleClick = if (choosable) ({ backendMenu = true }) else null,
+        titleTrailing = if (choosable) {
+            {
+                Box {
+                    Icon(
+                        imageVector = Icons.Filled.ArrowDropDown,
+                        contentDescription = "Switch backend",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    DropdownMenu(expanded = backendMenu, onDismissRequest = { backendMenu = false }) {
+                        BackendMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(mode.title) },
+                                trailingIcon = if (mode == backend) {
+                                    { Icon(Icons.Filled.Check, contentDescription = "Current") }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    backendMenu = false
+                                    onSelectBackend?.invoke(mode)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            null
+        },
+    ) {
         Row(
             modifier = Modifier
                 .padding(top = 2.dp)

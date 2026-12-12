@@ -413,7 +413,7 @@ private fun AppNav(
                 ) {
                     composable<HomeRoute> {
                         val vm: HomeViewModel = viewModel(
-                            factory = HomeViewModel.Factory(container.client),
+                            factory = HomeViewModel.Factory(container.client, container.backendChoice),
                         )
                         HomeScreen(
                             viewModel = vm,

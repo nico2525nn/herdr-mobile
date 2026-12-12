@@ -85,6 +85,8 @@ class SettingsViewModelTest {
         override suspend fun setActiveProfile(profileId: String?) {
             failure?.let { throw it }
             active = profileId
+            // As the real repository: the active profile is a setting.
+            _settings.value = _settings.value.copy(activeProfileId = profileId)
         }
 
         override suspend fun testConnection(): ConnectionTestResult =
@@ -155,6 +157,7 @@ class SettingsViewModelTest {
 
             model.setTransportMode(TransportMode.SSH)
             model.setActiveProfile("a")
+            advanceUntilIdle()
             model.setBackendMode(BackendMode.CORE)
             advanceUntilIdle()
             assertEquals(BackendMode.CORE, repo.settings.value.hostProfiles.single().backendMode)

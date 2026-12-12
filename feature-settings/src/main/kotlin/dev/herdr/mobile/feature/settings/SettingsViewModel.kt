@@ -95,18 +95,7 @@ class SettingsViewModel(
     fun setBoldIsBright(enabled: Boolean) = edit { it.copy(boldIsBright = enabled) }
 
     fun setTransportMode(mode: TransportMode) = edit { it.copy(transportMode = mode) }
-    fun setBackendMode(mode: BackendMode) = editProfile { settings ->
-        if (settings.transportMode == TransportMode.DIRECT) {
-            settings.copy(directBackendMode = mode)
-        } else {
-            val profile = settings.hostProfiles.firstOrNull { it.id == settings.activeProfileId }
-                ?: settings.hostProfiles.firstOrNull()
-                ?: return@editProfile settings
-            settings.copy(hostProfiles = settings.hostProfiles.map {
-                if (it.id == profile.id) it.copy(backendMode = mode) else it
-            })
-        }
-    }
+    fun setBackendMode(mode: BackendMode) = editProfile { it.withActiveBackendMode(mode) }
     fun setDirectUrl(url: String) {
         val trimmed = url.trim()
         val problem = directUrlProblem(trimmed)

@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.8.0-beta.4 — 2026-12-12
+
+- Home title switches the backend: tap "Herdr", "Herdr Core" or "Rex" (the
+  title names the active one). It is the same setting as Settings > Backend.
+- Settings > Backend, the Home menu and the connection read one definition
+  of the active backend. A switch on SSH with no active profile used to edit
+  the first profile, which the connection never used.
+- Rapid Rex tab switches: a phone that leaves while a snapshot is still
+  loading stops its bridge. Abandoned panes kept decoding Rex's 18 MB OMP
+  snapshot each and starved the pane the user landed on; after five quick
+  switches OMP now paints in about 0.5 s, not 1.5 s. Snapshot decode retries
+  wait for the buffer to double and run off the runtime threads; the history
+  search probes an image-free copy.
+- The phone decodes a Rex snapshot on a background thread and swaps it on
+  the main thread (it decoded on the main thread on every switch).
+- A pane whose program exits during a backpressure re-cut still gets its
+  `closed` frame; the re-cut drained it with the queued output.
+- Verified: `tools/check.sh`; connected Home 5 / Settings 3 / Terminal 20 /
+  terminal-ghostty 7 (0 failures); `tools/ci.sh` all passed with the live
+  session unchanged; on live Rex panes: tab create/close from the app, the
+  Home menu Rex -> Herdr Core -> Rex.
+
 ## 2.8.0-beta.3 — 2026-12-12
 
 Rex beta. Pre-release versions now use SemVer (`-beta.N`, then `-rc.N`).
