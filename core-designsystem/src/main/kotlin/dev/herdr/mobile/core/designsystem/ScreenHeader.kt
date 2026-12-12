@@ -1,6 +1,8 @@
 package dev.herdr.mobile.core.designsystem
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +22,8 @@ import androidx.compose.ui.unit.dp
 fun ScreenHeader(
     title: String,
     modifier: Modifier = Modifier,
+    titleTrailing: (@Composable () -> Unit)? = null,
+    onTitleClick: (() -> Unit)? = null,
     subtitle: (@Composable () -> Unit)? = null,
 ) {
     Column(
@@ -32,12 +36,24 @@ fun ScreenHeader(
                 bottom = 12.dp,
             ),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() },
-        )
+        androidx.compose.foundation.layout.Row(
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            modifier = if (onTitleClick != null) {
+                Modifier
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(onClick = onTitleClick)
+            } else {
+                Modifier
+            },
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            titleTrailing?.invoke()
+        }
         subtitle?.invoke()
     }
 }

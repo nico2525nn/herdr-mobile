@@ -48,6 +48,7 @@ fun HomeScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val updateRunning by viewModel.updateRunning.collectAsStateWithLifecycle()
+    val backend = viewModel.backend?.collectAsStateWithLifecycle()?.value
     // Command errors are transient feedback, not a permanent banner: clear
     // them after a few seconds (or when the next command succeeds).
     LaunchedEffect(message) {
@@ -85,6 +86,8 @@ fun HomeScreen(
                 } else {
                     null
                 },
+                backend = backend,
+                onSelectBackend = viewModel::chooseBackend,
             )
             state.updateAvailable?.let { latest ->
                 HerdrUpdatePill(

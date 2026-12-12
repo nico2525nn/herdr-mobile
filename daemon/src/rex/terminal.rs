@@ -90,6 +90,30 @@ pub async fn bridge(
         return Ok(());
     }
 
+    // Phone messages, read from the start: a phone that leaves while the
+    // snapshot is still loading (a quick tab switch) must stop the bridge,
+    // or every abandoned pane keeps decoding megabytes and starves the one
+    // the user landed on.
+    let phone_gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (phone_tx, mut phone_rx) = mpsc::unbounded_channel::<Message>();
+    let phone_reader = {
+        let phone_gone = phone_gone.clone();
+        tokio::spawn(async move {
+            while let Some(message) = source.next().await {
+                match message {
+                    Ok(Message::Close(_)) | Err(_) => break,
+                    Ok(message) => {
+                        if phone_tx.send(message).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            phone_gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+    };
+    let left = || phone_gone.load(std::sync::atomic::Ordering::SeqCst);
+
     // A control connection of its own: this phone is one Rex client, so
     // ownership follows it and ends with it.
     let hub = backend.conn().await?;
@@ -128,9 +152,16 @@ pub async fn bridge(
     let mut tried_at = 0usize;
     let started = tokio::time::Instant::now();
     let decoded = loop {
-        // A big snapshot arrives in many frames: retry after real growth, or
+        if left() {
+            data.close().await;
+            let _ = conn.call("session.disown_block", json!({"session_id": session_id, "block_ids": [block_id]})).await;
+            debug!("phone left before the rex snapshot loaded");
+            return Ok(());
+        }
+        // A big snapshot arrives in many frames: retry after it doubles, or
         // when the stream pauses (the last frames of a snapshot followed by
-        // a quiet terminal never add 25%).
+        // a quiet terminal). Each failed try decodes everything so far, so
+        // doubling keeps the total under twice one decode.
         let grew = match tokio::time::timeout(Duration::from_millis(50), data.next()).await {
             Ok(next) => {
                 let chunk = next?.ok_or_else(|| anyhow!("rex data stream ended before its snapshot"))?;
@@ -138,7 +169,7 @@ pub async fn bridge(
                 if buffer.len() > MAX_SNAPSHOT {
                     return Err(anyhow!("rex snapshot exceeds {MAX_SNAPSHOT} bytes"));
                 }
-                buffer.len() >= tried_at + tried_at / 4
+                buffer.len() >= tried_at * 2
             }
             Err(_) => {
                 if started.elapsed() > Duration::from_secs(20) {
@@ -151,7 +182,16 @@ pub async fn bridge(
             continue;
         }
         tried_at = buffer.len();
-        match Terminal::decode_with(&buffer, Some(PHONE_IMAGE_BUDGET)) {
+        // Off the runtime threads: an 18 MB snapshot takes a while.
+        let attempt = std::mem::take(&mut buffer);
+        let (attempt, result) = tokio::task::spawn_blocking(move || {
+            let result = Terminal::decode_with(&attempt, Some(PHONE_IMAGE_BUDGET));
+            (attempt, result)
+        })
+        .await
+        .context("snapshot decode task")?;
+        buffer = attempt;
+        match result {
             Ok(decoded) => break decoded,
             Err(GhosttyError::Incomplete) => continue,
             Err(error) => return Err(error.into()),
@@ -244,8 +284,17 @@ pub async fn bridge(
             loop {
                 let pending = shared.lock().unwrap().resync;
                 if let Some(rows) = pending {
-                    // Everything queued is already inside the mirror.
-                    while out_rx.try_recv().is_ok() {}
+                    // Everything queued is already inside the mirror, except
+                    // the stream's end: a `closed` dropped here left the phone
+                    // waiting on a pane whose program had exited.
+                    let mut closing: Option<String> = None;
+                    while let Ok(out) = out_rx.try_recv() {
+                        if let Out::Text(text) = out {
+                            if text.contains("\"closed\"") {
+                                closing = Some(text);
+                            }
+                        }
+                    }
                     let started = std::time::Instant::now();
                     let cut = {
                         let mut guard = shared.lock().unwrap();
@@ -272,6 +321,10 @@ pub async fn bridge(
                     {
                         break;
                     }
+                    if let Some(text) = closing {
+                        let _ = sink.send(Message::Text(text.into())).await;
+                        break;
+                    }
                     continue;
                 }
                 tokio::select! {
@@ -295,16 +348,15 @@ pub async fn bridge(
 
     // Phone → Rex.
     let mut owned = false;
-    while let Some(message) = source.next().await {
+    while let Some(message) = phone_rx.recv().await {
         let text = match message {
-            Ok(Message::Text(text)) => text,
-            Ok(Message::Binary(bytes)) => {
+            Message::Text(text) => text,
+            Message::Binary(bytes) => {
                 take_once(&conn, &session_id, &block_id, &mut owned).await;
                 write(&conn, &session_id, &block_id, &bytes).await?;
                 continue;
             }
-            Ok(Message::Close(_)) | Err(_) => break,
-            Ok(_) => continue,
+            _ => continue,
         };
         let Ok(value) = serde_json::from_str::<Value>(text.as_str()) else { continue };
         match value.get("type").and_then(Value::as_str).unwrap_or("") {
@@ -353,6 +405,7 @@ pub async fn bridge(
     let _ = conn.call("session.disown_block", json!({"session_id": session_id, "block_ids": [block_id]})).await;
     reader.abort();
     writer.abort();
+    phone_reader.abort();
     info!("rex terminal bridge for {block_id} ended");
     Ok(())
 }

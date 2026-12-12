@@ -103,8 +103,26 @@ internal class GhosttyTerminalController(
         if (!closed) session.feedOutput(data)
     }
 
-    /** Rex: replace the terminal with a snapshot; false keeps the old state. */
-    fun replaceWithSnapshot(data: ByteArray): Boolean = !closed && session.replaceWithSnapshot(data)
+    /**
+     * Rex: replace the terminal with a snapshot; false keeps the old state.
+     * Decodes on a background thread and swaps on the caller's (main)
+     * thread; a cancelled swap frees the decoded terminal.
+     */
+    suspend fun replaceWithSnapshot(data: ByteArray): Boolean {
+        if (closed) return false
+        var decoded = 0L
+        try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                decoded = session.decodeSnapshot(data)
+            }
+            if (closed || decoded == 0L) return false
+            val installed = session.installSnapshot(decoded)
+            decoded = 0L
+            return installed
+        } finally {
+            session.freeDecodedSnapshot(decoded)
+        }
+    }
 
     /** Rex: the block's real grid; the engine and view follow it. */
     fun applyRemoteGrid(cols: Int, rows: Int) {

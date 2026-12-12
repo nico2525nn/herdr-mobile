@@ -399,11 +399,26 @@ public class GhosttyTerminalSession private constructor(
      * style and the viewport's distance from the live bottom are kept.
      * Returns false and keeps the old state when the bytes do not decode.
      */
-    public fun replaceWithSnapshot(snapshot: ByteArray): Boolean {
+    public fun replaceWithSnapshot(snapshot: ByteArray): Boolean = installSnapshot(decodeSnapshot(snapshot))
+
+    /**
+     * Decodes a snapshot into a new terminal that nothing else sees yet; safe
+     * off the main thread (a 1.7 MB snapshot with images took the UI thread
+     * for whole frames on every pane switch). Returns 0 on failure. Hand the
+     * result to [installSnapshot] or [freeDecodedSnapshot].
+     */
+    public fun decodeSnapshot(snapshot: ByteArray): Long =
+        GhosttyVt.nativeSnapshotDecode(snapshot, options.reportedVersion, options.terminfoName, this)
+
+    public fun freeDecodedSnapshot(decoded: Long) {
+        if (decoded != 0L) GhosttyVt.nativeFree(decoded)
+    }
+
+    /** Main thread: swaps in a terminal from [decodeSnapshot]. */
+    public fun installSnapshot(decoded: Long): Boolean {
+        if (decoded == 0L) return false
         val before = withTerminal { GhosttyVt.nativeScrollbar(it) }
         val fromBottom = before?.let { (it[0] - it[1] - it[2]).coerceAtLeast(0) } ?: 0L
-        val decoded = GhosttyVt.nativeSnapshotDecode(snapshot, options.reportedVersion, options.terminfoName, this)
-        if (decoded == 0L) return false
         val old = synchronized(terminalAccess) {
             val previous = handle
             handle = decoded

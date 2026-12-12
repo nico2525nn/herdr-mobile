@@ -207,8 +207,13 @@ impl Terminal {
             if total <= min_history_rows {
                 return Ok((full, total));
             }
-            let probe = |limit: usize| -> Result<(Vec<u8>, usize), GhosttyError> {
-                let copy = Terminal::decode(&full)?;
+            // Probe on a copy without images: the search decodes and encodes
+            // several times, and images made each probe as heavy as the
+            // whole snapshot (280-340 ms per cut). Only the chosen limit is
+            // applied to the full copy.
+            let text_only = Terminal::decode_with(&full, Some(0))?.terminal.encode()?;
+            let trim = |source: &[u8], limit: usize| -> Result<(Vec<u8>, usize), GhosttyError> {
+                let copy = Terminal::decode(source)?;
                 let r = sys::ghostty_terminal_set(copy.terminal.raw, sys::TERMINAL_OPT_SCROLLBACK_MAX_LINES, &limit as *const usize as *const c_void);
                 if r != sys::SUCCESS {
                     return Err(GhosttyError::Call("terminal_set(scrollback_max_lines)", r));
@@ -219,15 +224,14 @@ impl Terminal {
             };
             let target = min_history_rows.max(1);
             let tolerance = (target / 8).max(64);
-            let mut best: Option<(Vec<u8>, usize)> = None;
+            let mut chosen: Option<usize> = None;
             let (mut lo, mut hi) = (target, total);
             while lo <= hi {
                 let mid = lo + (hi - lo) / 2;
-                let (bytes, kept) = probe(mid)?;
+                let (_, kept) = trim(&text_only, mid)?;
                 if kept >= target {
-                    let close = kept - target <= tolerance;
-                    best = Some((bytes, kept));
-                    if close || mid == lo {
+                    chosen = Some(mid);
+                    if kept - target <= tolerance || mid == lo {
                         break;
                     }
                     hi = mid - 1;
@@ -235,6 +239,10 @@ impl Terminal {
                     lo = mid + 1;
                 }
             }
+            let best = match chosen {
+                Some(limit) => Some(trim(&full, limit)?),
+                None => None,
+            };
             Ok(best.unwrap_or((full, total)))
         }
         #[cfg(not(has_ghostty))]

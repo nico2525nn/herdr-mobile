@@ -96,10 +96,10 @@ enum class SwipeBehavior(val wire: String, val displayName: String) {
 }
 
 /** Transport used to reach the daemon. */
-enum class BackendMode(val wire: String, val displayName: String) {
-    TUI("tui", "Herdr TUI"),
-    CORE("core", "Herdr app (core)"),
-    REX("rex", "Rex (beta)");
+enum class BackendMode(val wire: String, val displayName: String, val title: String) {
+    TUI("tui", "Herdr TUI", "Herdr"),
+    CORE("core", "Herdr app (core)", "Herdr Core"),
+    REX("rex", "Rex (beta)", "Rex");
 
     companion object {
         fun fromWire(value: String?): BackendMode = entries.firstOrNull { it.wire == value } ?: TUI
@@ -180,4 +180,25 @@ data class AppSettings(
     companion object {
         const val DEFAULT_EXTRA_KEYS_LAYOUT = "termux_default"
     }
+
+    /**
+     * The backend the active connection uses: Direct's, or the active SSH
+     * profile's (TUI without one). The connection and every switch read it
+     * here; a switch that fell back to the first profile changed a profile
+     * the connection never used.
+     */
+    val activeBackendMode: BackendMode
+        get() = if (transportMode == TransportMode.DIRECT) {
+            directBackendMode
+        } else {
+            hostProfiles.firstOrNull { it.id == activeProfileId }?.backendMode ?: BackendMode.TUI
+        }
+
+    /** These settings with the active connection switched to [mode]. */
+    fun withActiveBackendMode(mode: BackendMode): AppSettings =
+        if (transportMode == TransportMode.DIRECT) {
+            copy(directBackendMode = mode)
+        } else {
+            copy(hostProfiles = hostProfiles.map { if (it.id == activeProfileId) it.copy(backendMode = mode) else it })
+        }
 }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Settings that identify the daemon/session stream whose data is safe to cache. */
@@ -77,11 +78,7 @@ internal fun connectionTargetKey(settings: AppSettings): ConnectionTargetKey {
         } else {
             null
         },
-        backendMode = if (settings.transportMode == TransportMode.SSH) {
-            activeProfile?.backendMode ?: BackendMode.TUI
-        } else {
-            settings.directBackendMode
-        },
+        backendMode = settings.activeBackendMode,
         directBearerAlias = if (settings.transportMode == TransportMode.DIRECT) {
             activeProfile?.bearerTokenAlias
         } else {
@@ -112,6 +109,20 @@ class AppContainer(context: Context) {
         }
     }
     val settingsRepository = SettingsRepositoryImpl(appContext, secrets, scope)
+
+    /** The Home title menu: the active connection's backend, switched like Settings does. */
+    val backendChoice: dev.herdr.mobile.feature.home.BackendChoice =
+        object : dev.herdr.mobile.feature.home.BackendChoice {
+            override val backend = settingsRepository.settings
+                .map { it.activeBackendMode }
+                .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, settingsRepository.settings.value.activeBackendMode)
+
+            override suspend fun choose(mode: BackendMode) {
+                settingsRepository.withProfileLock {
+                    settingsRepository.update { it.withActiveBackendMode(mode) }
+                }
+            }
+        }
 
     private val providerFlow = MutableStateFlow<DaemonEndpointProvider?>(null)
     val provider: StateFlow<DaemonEndpointProvider?> = providerFlow.asStateFlow()
