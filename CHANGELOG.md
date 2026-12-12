@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0 — 2026-12-12
+
+Same source as 3.0.0-rc.1 (versionCode 112), plus the README traffic chart:
+the same terminal output over SSH, measured through OpenSSH with the
+original pacing (handshake excluded). Herdr Mobile in the same SSH tunnel
+received 15% of plain SSH's bytes for a Codex answer (142 KB vs 923 KB;
+`ssh -C` 608 KB), 19% for a Claude Code answer, 10% for a shell session.
+
 ## 3.0.0-rc.1 — 2026-12-12
 
 Release candidate for 3.0: the Rex backend (beta), compressed Rex streams,
