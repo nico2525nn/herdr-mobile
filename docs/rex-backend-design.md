@@ -1,6 +1,6 @@
 # Rex backend design
 
-Status: beta (2.8.0-beta.3). Measured against Rex 1.0.2-preview.3 (API
+Status: beta (2.8.0-beta.5). Measured against Rex 1.0.2-preview.3 (API
 revision 41, libghostty-vt 1.1.0) on this host, with private servers only.
 See "Implementation status" at the end for what the beta ships.
 
@@ -373,7 +373,7 @@ Each spike has a pass condition. All run against a private Rex server
   way it owns the private Herdr session today, and runs the smoke's terminal,
   IME, reconnect and size checks against it.
 
-## Implementation status (2.8.0-beta.3)
+## Implementation status (2.8.0-beta.5)
 
 Shipped:
 
@@ -396,8 +396,10 @@ Shipped:
 - App: Rex (beta) backend choice; snapshot replace; local scrollback with a
   history ladder (1000 → 4000 → 16000 → all); AUTO scroll routing from the
   engine's modes (`less` scrolls 1:1 with the finger; programs that own their
-  scrolling fling up to two screens, and each pane learns its rows per wheel
-  notch from what a gesture moved, so Codex tracks 1:1 without a table); remote grid rendering; the keyboard
+  scrolling fling up to two screens and send one wheel notch per finger row,
+  corrected per agent from what the program moved: a lower bound mid-gesture,
+  the exact stride when the gesture settles; Codex tracks 1:1, OpenCode lands
+  on the nearest multiple of three); remote grid rendering; the keyboard
   resizes the PTY to the visible rows and the view pans to keep the cursor
   row visible while it settles; a remote grid wider than the view (another
   client owns it) is drawn scaled to fit.

@@ -155,48 +155,121 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     public var programOwnsScroll: Boolean = false
 
     /**
-     * Identifies the pane whose wheel stride this view learns, or null to not
-     * learn. The xterm convention is three rows per notch, but Codex moves
-     * one, so a fixed three ran its drag at a third of the finger. With a key,
-     * every settled wheel gesture compares the grid before and after and
-     * records how many rows one notch really moved; the largest of the last
-     * samples is the stride from then on. A slow drag settles after each
-     * notch, so the first gesture already corrects itself.
+     * Identifies the program whose wheel stride this view learns (its agent
+     * name, so a pane that switches from Codex to OpenCode switches stride),
+     * or null to not learn.
+     *
+     * A wheel notch has no length: the program decides how many rows it
+     * moves (Codex 1, Pi 2, OpenCode 3). A program-owned pane sends one notch
+     * per row of finger, as a desktop terminal does for a trackpad, and
+     * corrects from what the program really did:
+     * - while a gesture runs, each frame's shift over the notches sent so far
+     *   is a lower bound on the stride (notches still in flight only make it
+     *   smaller), so a larger stride takes effect within one round trip;
+     * - when the gesture settles, shift over notches is exact and replaces
+     *   the stride, up or down, so a changed program is followed after one
+     *   scroll. A gesture whose last notches moved nothing hit the program's
+     *   end and may only raise the stride.
      */
     public var wheelStrideKey: String? = null
 
     private var strideProbeBefore: LongArray? = null
     private var strideProbeNotches = 0
+    private var strideProbeLastShift = 0
+    private var strideProbeShiftAt = 0L
+    private var strideProbeNotchAt = 0L
     private val strideProbeRunnable = Runnable { finishStrideProbe() }
 
-    private fun effectiveWheelStride(): Int =
-        wheelStrideKey?.let { learnedWheelStrides[it]?.maxOrNull() } ?: MOUSE_WHEEL_ROWS_PER_NOTCH
+    private fun effectiveWheelStride(): Int {
+        if (!programOwnsScroll) return MOUSE_WHEEL_ROWS_PER_NOTCH
+        return wheelStrideKey?.let { learnedStride(it) } ?: 1
+    }
+
+    /** Learned rows per notch for [key]: this process's value, else the saved one. */
+    private fun learnedStride(key: String): Int? =
+        learnedWheelStrides[key] ?: savedStrides().getInt(key, 0).takeIf { it > 0 }
+
+    private fun recordStride(key: String, stride: Int) {
+        if (learnedWheelStrides[key] == stride) return
+        learnedWheelStrides[key] = stride
+        savedStrides().edit().putInt(key, stride).apply()
+    }
+
+    private fun savedStrides(): android.content.SharedPreferences =
+        context.getSharedPreferences(STRIDE_PREFS, Context.MODE_PRIVATE)
+
+    private fun flushMouseWheel(handle: Long, col: Int, row: Int) {
+        val (notches, remainder) = takeMouseWheelNotches(
+            mouseWheelAccumulator,
+            effectiveWheelStride(),
+            MAX_WHEEL_NOTCHES_PER_EVENT,
+            carryExcess = programOwnsScroll,
+        )
+        mouseWheelAccumulator = remainder
+        if (notches == 0) return
+        val button = if (notches > 0) GhosttyVt.MOUSE_BUTTON_WHEEL_DOWN else GhosttyVt.MOUSE_BUTTON_WHEEL_UP
+        repeat(abs(notches)) {
+            sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_PRESS, button, col, row)
+        }
+        noteWheelNotches(notches)
+    }
+
+    /**
+     * The gesture ended with rows short of a notch: send one more when they
+     * are at least half a stride. A program that moves three rows per notch
+     * can only land on multiples of three; truncating lost up to two rows
+     * per gesture, rounding keeps it within one and a half.
+     */
+    private fun roundOffMouseWheel() {
+        val stride = effectiveWheelStride()
+        val left = mouseWheelAccumulator
+        mouseWheelAccumulator = 0
+        if (left == 0 || abs(left) * 2 < stride) return
+        session?.withTerminal { handle ->
+            if (GhosttyVt.nativeViewportState(handle) and GhosttyVt.VIEWPORT_MOUSE_TRACKING == 0) return@withTerminal
+            val button = if (left > 0) GhosttyVt.MOUSE_BUTTON_WHEEL_DOWN else GhosttyVt.MOUSE_BUTTON_WHEEL_UP
+            sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_PRESS, button, gestureDownCol, gestureDownRow)
+            noteWheelNotches(if (left > 0) 1 else -1)
+        }
+    }
 
     private fun noteWheelNotches(notches: Int) {
-        if (wheelStrideKey == null || notches == 0) return
+        if (wheelStrideKey == null || !programOwnsScroll || notches == 0) return
         if (strideProbeBefore == null) {
             strideProbeBefore = rowSignatures()
             strideProbeNotches = 0
+            strideProbeLastShift = 0
+            strideProbeShiftAt = 0L
         }
         strideProbeNotches += notches
+        strideProbeNotchAt = SystemClock.uptimeMillis()
         removeCallbacks(strideProbeRunnable)
         postDelayed(strideProbeRunnable, STRIDE_PROBE_SETTLE_MS)
+    }
+
+    /** Each new frame during a gesture: raise the stride as soon as the program shows more. */
+    private fun checkStrideProbe() {
+        val before = strideProbeBefore ?: return
+        val key = wheelStrideKey ?: return
+        val shift = estimateRowShift(before, rowSignatures()) ?: return
+        if (shift == strideProbeLastShift) return
+        strideProbeLastShift = shift
+        strideProbeShiftAt = SystemClock.uptimeMillis()
+        val bound = wheelStrideLowerBound(shift, strideProbeNotches) ?: return
+        if (bound > effectiveWheelStride()) recordStride(key, bound)
     }
 
     private fun finishStrideProbe() {
         val before = strideProbeBefore ?: return
         val notches = strideProbeNotches
+        val movedToTheEnd = strideProbeShiftAt >= strideProbeNotchAt
         strideProbeBefore = null
         strideProbeNotches = 0
         val key = wheelStrideKey ?: return
-        val afterSig = rowSignatures()
-        val shift = estimateRowShift(before, afterSig) ?: return
+        val shift = estimateRowShift(before, rowSignatures()) ?: return
         val sample = wheelStrideSample(shift, notches) ?: return
-        // A gesture that reached the program's end moved less than it
-        // asked: keep a few samples and trust the largest.
-        val samples = learnedWheelStrides.getOrPut(key) { ArrayDeque() }
-        samples.addLast(sample)
-        while (samples.size > STRIDE_SAMPLES) samples.removeFirst()
+        val current = effectiveWheelStride()
+        if (sample > current || (sample < current && movedToTheEnd)) recordStride(key, sample)
     }
 
     /** One FNV-1a hash per grid row over its cell text; 0 for a blank row. */
@@ -487,7 +560,10 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     private var jumpChipCenterY = 0f
     private val flingRunnable = object : Runnable {
         override fun run() {
-            if (!scroller.computeScrollOffset()) return
+            if (!scroller.computeScrollOffset()) {
+                if (programOwnsScroll) roundOffMouseWheel()
+                return
+            }
             val y = scroller.currY
             scrollAccumulator += (y - flingLastY).toFloat()
             flingLastY = y
@@ -801,24 +877,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         }
         if (state and GhosttyVt.VIEWPORT_MOUSE_TRACKING != 0) {
             mouseWheelAccumulator += deltaRows
-            val (notches, remainder) = takeMouseWheelNotches(
-                mouseWheelAccumulator,
-                effectiveWheelStride(),
-                MAX_WHEEL_NOTCHES_PER_EVENT,
-                carryExcess = programOwnsScroll,
-            )
-            mouseWheelAccumulator = remainder
-            if (notches != 0) {
-                val button = if (notches > 0) {
-                    GhosttyVt.MOUSE_BUTTON_WHEEL_DOWN
-                } else {
-                    GhosttyVt.MOUSE_BUTTON_WHEEL_UP
-                }
-                repeat(abs(notches)) {
-                    sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_PRESS, button, col, row)
-                }
-                noteWheelNotches(notches)
-            }
+            flushMouseWheel(handle, col, row)
             return
         }
         if (state and GhosttyVt.VIEWPORT_ALTERNATE_SCREEN != 0) {
@@ -1347,6 +1406,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             // layers, smooth transitions and geometry changes need the whole
             // view, so they keep the old full invalidate path.
             val panMoved = followCursorPan()
+            checkStrideProbe()
             val canPartial = !panMoved && dirtyKind != DIRTY_FULL && rowCount > 0 &&
                 kittyImages.isEmpty() && !selectionActive &&
                 scrollbarOffset + scrollbarLen >= scrollbarTotal &&
@@ -2299,6 +2359,13 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         ) {
             flushPages(force = true)
         }
+        if ((event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL) &&
+            programOwnsScroll
+        ) {
+            // After the gesture detector had its say (a fling keeps the rows).
+            post { if (scroller.isFinished) roundOffMouseWheel() }
+        }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             if (handleSecondaryMouse(event)) return true
             if (!selectionActive && handlePrimaryMouse(event)) return true
@@ -2680,10 +2747,10 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         /** xterm convention: one wheel notch advances about three rows. */
         private const val MOUSE_WHEEL_ROWS_PER_NOTCH = 3
         private const val STRIDE_PROBE_SETTLE_MS = 300L
-        private const val STRIDE_SAMPLES = 3
+        private const val STRIDE_PREFS = "ghostty_wheel_strides"
 
         /** Learned rows per wheel notch, by [wheelStrideKey]; process-wide. */
-        private val learnedWheelStrides = HashMap<String, ArrayDeque<Int>>()
+        private val learnedWheelStrides = HashMap<String, Int>()
         /** A fling can carry hundreds of rows; cap input per frame so the
          *  remote app is not flooded (it kept scrolling after the finger). */
         private const val MAX_WHEEL_NOTCHES_PER_EVENT = 4

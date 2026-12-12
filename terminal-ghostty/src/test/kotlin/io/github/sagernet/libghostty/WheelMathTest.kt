@@ -58,4 +58,14 @@ class WheelMathTest {
         assertEquals(null, wheelStrideSample(shiftRows = 0, notches = 6))
         assertEquals(null, wheelStrideSample(shiftRows = -6, notches = 6))
     }
+
+    @Test
+    fun `a mid-gesture shift bounds the stride from below`() {
+        // Three notches sent, the first one answered with three rows.
+        assertEquals(1, wheelStrideLowerBound(shiftRows = 3, notchesSent = 3))
+        // Six rows for four notches sent: at least two rows per notch.
+        assertEquals(2, wheelStrideLowerBound(shiftRows = 6, notchesSent = 4))
+        assertEquals(3, wheelStrideLowerBound(shiftRows = -9, notchesSent = -3))
+        assertEquals(null, wheelStrideLowerBound(shiftRows = 3, notchesSent = -3))
+    }
 }
