@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.0.0-rc.1 — 2026-12-12
+
+Release candidate for 3.0: the Rex backend (beta), compressed Rex streams,
+images beside snapshots, in-app daemon update (2.8.0-beta.3 to beta.6). Fixes
+from a review of beta.6:
+
+- A broken OSC 7 escape (`%aé`) panicked the Rex hub task and stopped Rex
+  events until the daemon restarted; the path is decoded by byte.
+- Image fills could land inside a sequence or a UTF-8 character that a live
+  frame split, or overwrite an image the program re-sent under the same id.
+  Fills now wait for a sequence boundary in the live stream and are dropped
+  for ids a Kitty command touched since the snapshot; snapshots, live bytes
+  and fills are emitted under one lock.
+- Two image ids with the same pixels: the second stayed blank. Each id gets
+  its own entry and fill.
+- The snapshot cut runs off the runtime threads and holds the mirror lock for
+  the encode only. Measured on the OMP pane: cut 162 ms, daemon peak RSS
+  about 102 MB for the attach.
+- Self-update installs only a release whose asset has a SHA-256 digest; a
+  build that does not know its release follows releases only and
+  `install.sh` source builds name their release; hosts other than linux
+  x86_64 are not offered an update they cannot install. Failures show as a
+  `UiMessage`.
+- Verified: `tools/check.sh`; connected Terminal 20 / Settings 3 (0
+  failures); `tools/rex-smoke.sh` 10/10; `tools/ci.sh` passed with the live
+  session unchanged (a first run stopped on the debug override after a manual
+  apply/restore just before it); on the AVD against live Rex panes: side
+  images from the daemon and, pixel-identical, from the cache.
+
 ## 2.8.0-beta.6 — 2026-12-12
 
 Rex traffic, measured on live Rex panes through a Rex-only daemon.

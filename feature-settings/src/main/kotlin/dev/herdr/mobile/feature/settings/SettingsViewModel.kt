@@ -403,7 +403,7 @@ class SettingsViewModel(
                 }
                 .onFailure {
                     if (it is CancellationException) throw it
-                    setDaemonUpdate(DaemonUpdateState.Failed(it.message ?: it.javaClass.simpleName))
+                    setDaemonUpdate(DaemonUpdateState.Failed(UiMessage.CommandFailed(UiMessage.CommandFailed.Command.UPDATE_DAEMON, it.message)))
                 }
         }
     }

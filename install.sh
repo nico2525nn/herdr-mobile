@@ -97,7 +97,8 @@ if [ "$installed" -eq 0 ]; then
         fi
     done
     [ -n "$src" ] || die "source archive layout is unexpected"
-    ( cd "$src/daemon" && cargo build --release )
+    # The tag names the release for the in-app daemon update (no .git here).
+    ( cd "$src/daemon" && HERDR_MOBILE_RELEASE="$VERSION" cargo build --release )
     install -d "$PREFIX/bin"
     install -m 0755 "$src/daemon/target/release/herdr-mobile-daemon" "$BIN"
 fi

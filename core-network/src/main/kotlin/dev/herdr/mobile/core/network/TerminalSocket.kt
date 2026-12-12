@@ -541,9 +541,18 @@ class TerminalSocket(
         private var compressed = false
         private var pendingImage: RexImage? = null
 
-        /** Images of the newest snapshot that still need pixels, by hash. */
-        @Volatile private var unfilled: Map<String, RexImage> = emptyMap()
-        private val snapshotEpoch = java.util.concurrent.atomic.AtomicInteger()
+        /**
+         * Image state of the newest snapshot, guarded by [stream]: which ids
+         * still need pixels (by hash; two ids may share pixels), the snapshot
+         * epoch, where the live stream stands, and fills waiting for it to
+         * reach a sequence boundary. Snapshots, live bytes and fills are
+         * emitted under the same lock, so their order is the engine's order.
+         */
+        private val stream = Any()
+        private var unfilled: Map<String, List<RexImage>> = emptyMap()
+        private var snapshotEpoch = 0
+        private val boundary = VtBoundary()
+        private val waitingFills = ArrayList<Pair<Int, ByteArray>>()
         private val imageLane = kotlinx.coroutines.Dispatchers.Default.limitedParallelism(1)
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -570,28 +579,40 @@ class TerminalSocket(
                 receiveImage(image, data)
                 return
             }
-            if (snapshot != null) {
-                snapshotEpoch.incrementAndGet()
-                unfilled = emptyMap()
-                emit(TerminalInbound.Snapshot(data, snapshot.historyRows))
-                return
+            synchronized(stream) {
+                if (snapshot != null) {
+                    snapshotEpoch++
+                    unfilled = emptyMap()
+                    waitingFills.clear()
+                    boundary.reset()
+                    emit(TerminalInbound.Snapshot(data, snapshot.historyRows))
+                    return
+                }
+                emit(TerminalInbound.Bytes(data))
+                boundary.feed(data)
+                if (waitingFills.isNotEmpty() && boundary.atGround) {
+                    for ((id, fill) in waitingFills) if (id !in boundary.touched) emit(TerminalInbound.Bytes(fill))
+                    waitingFills.clear()
+                }
             }
-            emit(TerminalInbound.Bytes(data))
         }
 
         /** Fills cached images now and asks the daemon for the rest. */
         private fun offerImages(webSocket: WebSocket, items: List<RexImage>) {
             val source = images ?: return
-            val epoch = snapshotEpoch.get()
-            unfilled = items.associateBy { it.hash }
+            val byHash = items.groupBy { it.hash }
+            val epoch = synchronized(stream) {
+                unfilled = byHash
+                snapshotEpoch
+            }
             scope.launch(imageLane) {
-                val missing = items.filter { item ->
-                    val webp = source.cached(item.hash) ?: return@filter true
-                    fill(source, item, webp, epoch)
+                val missing = byHash.keys.filter { hash ->
+                    val webp = source.cached(hash) ?: return@filter true
+                    fill(source, hash, webp, epoch)
                     false
                 }
-                if (missing.isNotEmpty() && epoch == snapshotEpoch.get()) {
-                    val hashes = missing.joinToString(",") { "\"${it.hash}\"" }
+                if (missing.isNotEmpty() && epoch == synchronized(stream) { snapshotEpoch }) {
+                    val hashes = missing.joinToString(",") { "\"$it\"" }
                     webSocket.send("""{"type":"images_want","hashes":[$hashes]}""")
                 }
             }
@@ -601,19 +622,30 @@ class TerminalSocket(
             val source = images ?: return
             scope.launch(imageLane) {
                 source.save(image.hash, webp)
-                // The newest snapshot's entry: a re-cut may give the same pixels another id.
-                val item = unfilled[image.hash] ?: return@launch
-                fill(source, item, webp, snapshotEpoch.get())
+                fill(source, image.hash, webp, synchronized(stream) { snapshotEpoch })
             }
         }
 
-        private fun fill(source: RexImageSource, item: RexImage, webp: ByteArray, epoch: Int) {
-            val rgba = source.decode(webp, item.width, item.height) ?: return
-            val bytes = rexImageFill(item.id, item.width, item.height, rgba)
-            // A newer snapshot replaced the terminal: its own list fills it.
-            if (epoch != snapshotEpoch.get()) return
-            unfilled = unfilled - item.hash
-            emit(TerminalInbound.Bytes(bytes))
+        /** Restores every id of the newest snapshot that shows these pixels. */
+        private fun fill(source: RexImageSource, hash: String, webp: ByteArray, epoch: Int) {
+            val targets = synchronized(stream) { unfilled[hash] } ?: return
+            val first = targets.first()
+            val rgba = source.decode(webp, first.width, first.height) ?: return
+            val fills = targets.map { it.id to rexImageFill(it.id, it.width, it.height, rgba) }
+            synchronized(stream) {
+                // A newer snapshot replaced the terminal: its own list fills it.
+                if (epoch != snapshotEpoch || unfilled[hash] == null) return
+                unfilled = unfilled - hash
+                for ((id, bytes) in fills) {
+                    when {
+                        // The program re-sent or deleted this id since the snapshot.
+                        id in boundary.touched -> Unit
+                        // Never inside a sequence or a character: wait for a boundary.
+                        boundary.atGround -> emit(TerminalInbound.Bytes(bytes))
+                        else -> waitingFills += id to bytes
+                    }
+                }
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {

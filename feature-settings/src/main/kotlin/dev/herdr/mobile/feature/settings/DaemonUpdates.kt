@@ -1,5 +1,6 @@
 package dev.herdr.mobile.feature.settings
 
+import dev.herdr.mobile.core.designsystem.UiMessage
 import dev.herdr.mobile.core.model.DaemonUpdate
 
 /** The connected daemon's self-update (Settings → Connection). */
@@ -17,5 +18,5 @@ sealed interface DaemonUpdateState {
     data class Ready(val update: DaemonUpdate) : DaemonUpdateState
     data class Installing(val version: String?) : DaemonUpdateState
     data class Installed(val version: String) : DaemonUpdateState
-    data class Failed(val detail: String) : DaemonUpdateState
+    data class Failed(val message: UiMessage) : DaemonUpdateState
 }

@@ -42,7 +42,7 @@ pub struct Status {
 struct Release {
     tag: String,
     url: String,
-    digest: Option<String>,
+    digest: String,
 }
 
 #[derive(Default)]
@@ -60,7 +60,9 @@ impl SelfUpdater {
         };
         Status {
             current: CURRENT.to_owned(),
-            update_available: latest.as_ref().is_some_and(|release| newer(CURRENT, &release.tag)),
+            // Releases carry a linux-x86_64 daemon only: elsewhere an offer
+            // could never install.
+            update_available: installable() && latest.as_ref().is_some_and(|release| newer(CURRENT, &release.tag)),
             latest: latest.map(|release| release.tag),
             supervised: restart_exit_code().await.is_some(),
             error,
@@ -72,7 +74,7 @@ impl SelfUpdater {
         let Some(exit_code) = restart_exit_code().await else {
             bail!("the daemon is not a systemd service that restarts, so nothing would start the new one; update it with install.sh");
         };
-        if std::env::consts::ARCH != "x86_64" || std::env::consts::OS != "linux" {
+        if !installable() {
             bail!("releases carry a linux-x86_64 daemon only; build this host's daemon from source");
         }
         if self.running.swap(true, AtomicOrdering::SeqCst) {
@@ -147,6 +149,10 @@ async fn restart_exit_code() -> Option<i32> {
     None
 }
 
+fn installable() -> bool {
+    std::env::consts::ARCH == "x86_64" && std::env::consts::OS == "linux"
+}
+
 async fn fetch_releases() -> Result<Value> {
     let out = Command::new("curl")
         .args(["-fsSL", "--max-time", "15", "-H", "Accept: application/vnd.github+json", RELEASES_URL])
@@ -162,7 +168,8 @@ async fn fetch_releases() -> Result<Value> {
 /// The newest published release with a daemon tarball that `current` may
 /// move to: pre-releases only for a pre-release build.
 fn pick(releases: &Value, current: &str) -> Option<Release> {
-    let follow_pre = current.contains('-') || parse(current).is_none();
+    // An untagged build ("unknown", e.g. a source build) follows releases only.
+    let follow_pre = parse(current).is_some_and(|(_, pre)| !pre.is_empty());
     releases
         .as_array()?
         .iter()
@@ -175,7 +182,8 @@ fn pick(releases: &Value, current: &str) -> Option<Release> {
             Some(Release {
                 tag: tag.to_owned(),
                 url: asset["browser_download_url"].as_str()?.to_owned(),
-                digest: asset["digest"].as_str().and_then(|digest| digest.strip_prefix("sha256:")).map(str::to_owned),
+                // No digest, no candidate: the download is never installed unchecked.
+                digest: asset["digest"].as_str().and_then(|digest| digest.strip_prefix("sha256:")).map(str::to_owned)?,
             })
         })
         .max_by(|a, b| compare(&a.tag, &b.tag))
@@ -205,8 +213,9 @@ fn install_into(release: &Release, work: &Path, exe: &Path) -> Result<()> {
         bail!("downloading {} failed", release.url);
     }
     let bytes = std::fs::read(&tarball).context("reading the download")?;
-    if let Some(expected) = &release.digest {
+    {
         use sha2::{Digest, Sha256};
+        let expected = &release.digest;
         let actual = hex::encode(Sha256::digest(&bytes));
         if !actual.eq_ignore_ascii_case(expected) {
             bail!("download digest mismatch: expected {expected}, got {actual}");
@@ -303,6 +312,9 @@ mod tests {
         ]);
         assert_eq!(pick(&releases, "v2.7.0").map(|r| r.tag), Some("v2.8.0".into()));
         let beta = pick(&releases, "v2.8.0-beta.5").unwrap();
-        assert_eq!((beta.tag.as_str(), beta.digest.as_deref()), ("v2.9.0-beta.1", Some("ab")));
+        assert_eq!((beta.tag.as_str(), beta.digest.as_str()), ("v2.9.0-beta.1", "ab"));
+        assert_eq!(pick(&releases, "unknown").map(|r| r.tag), Some("v2.8.0".into()), "an untagged build skips pre-releases");
+        let undigested = json!([{"tag_name": "v9.0.0", "assets": [{"name": ASSET, "browser_download_url": "https://x/9"}]}]);
+        assert!(pick(&undigested, "v2.8.0").is_none(), "no digest, no install");
     }
 }

@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import dev.herdr.mobile.core.designsystem.SettingsRow
 import dev.herdr.mobile.core.designsystem.SettingsSection
 import dev.herdr.mobile.core.designsystem.SettingsValue
+import dev.herdr.mobile.core.designsystem.text
 import dev.herdr.mobile.core.model.AppSettings
 import dev.herdr.mobile.core.model.BackendMode
 import dev.herdr.mobile.core.model.ConnectionTestResult
@@ -125,7 +126,7 @@ private fun DaemonUpdateRow(
             DaemonUpdateState.Unknown, DaemonUpdateState.Checking -> "Checking for updates"
             is DaemonUpdateState.Installing -> "Installing ${state.version ?: "the update"}"
             is DaemonUpdateState.Installed -> "Updated to ${state.version}; the daemon is restarting"
-            is DaemonUpdateState.Failed -> "Update failed: ${state.detail}"
+            is DaemonUpdateState.Failed -> state.message.text()
             is DaemonUpdateState.Ready -> {
                 val update = state.update
                 val current = update.currentVersion ?: "unknown version"

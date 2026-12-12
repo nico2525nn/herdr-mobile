@@ -68,9 +68,12 @@ pub fn path_of_pwd(pwd: &str) -> Option<String> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
+        // Hex digits by byte: slicing the &str at i + 1 panicked inside a
+        // multi-byte character (`%aé`), which killed the hub task.
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&rest[i + 1..i + 3], 16) {
-                out.push(byte);
+            let hex = |b: u8| (b as char).to_digit(16);
+            if let (Some(high), Some(low)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((high * 16 + low) as u8);
                 i += 3;
                 continue;
             }
@@ -780,6 +783,8 @@ mod tests {
         assert_eq!(path_of_pwd("file://nico/home/nico/dev/my%20app").as_deref(), Some("/home/nico/dev/my app"));
         assert_eq!(path_of_pwd("/srv").as_deref(), Some("/srv"));
         assert_eq!(path_of_pwd("relative"), None);
+        assert_eq!(path_of_pwd("file://h/%aé").as_deref(), Some("/%aé"), "a broken escape is kept, not a panic");
+        assert_eq!(path_of_pwd("file://h/x%").as_deref(), Some("/x%"));
         let facts = BlockFacts { pwd: Some("/a".into()), process_cwd: Some("/b".into()), ..Default::default() };
         assert_eq!(facts.cwd(), Some("/a"), "the shell's own report wins");
     }
