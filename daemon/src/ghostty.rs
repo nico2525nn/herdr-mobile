@@ -22,6 +22,8 @@ mod sys {
     pub const DECODER_DATA_SOURCE_OFFSET: i32 = 2;
     pub const DECODER_DATA_HISTORY_ROWS_PRIMARY: i32 = 3;
     pub const TERMINAL_OPT_SCROLLBACK_MAX_LINES: i32 = 29;
+    pub const DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT: i32 = 4;
+    pub const TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT: i32 = 16;
 
     extern "C" {
         pub fn ghostty_snapshot_decoder_new_buf(allocator: *const c_void, decoder: *mut Decoder, ptr: *const u8, len: usize) -> Result;
@@ -88,6 +90,13 @@ impl Terminal {
     /// Decodes a snapshot at the start of `bytes`. Continuation tracking is
     /// retained so a mirror that stops mid-sequence can still be encoded.
     pub fn decode(bytes: &[u8]) -> Result<Decoded, GhosttyError> {
+        Terminal::decode_with(bytes, None)
+    }
+
+    /// [Terminal::decode] with a Kitty image storage limit for the restored
+    /// terminal and everything it receives later: the newest images that fit
+    /// are kept, older ones are evicted as a live terminal would.
+    pub fn decode_with(bytes: &[u8], image_limit: Option<u64>) -> Result<Decoded, GhosttyError> {
         #[cfg(has_ghostty)]
         unsafe {
             if bytes.len() < SNAPSHOT_MAGIC.len() || &bytes[..SNAPSHOT_MAGIC.len()] != SNAPSHOT_MAGIC {
@@ -100,6 +109,9 @@ impl Terminal {
             }
             let retain = true;
             sys::ghostty_snapshot_decoder_set(decoder, sys::DECODER_OPT_RETAIN_CONTINUATION, &retain as *const bool as *const c_void);
+            if let Some(limit) = image_limit.as_ref() {
+                sys::ghostty_snapshot_decoder_set(decoder, sys::DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT, limit as *const u64 as *const c_void);
+            }
             let mut raw: sys::Terminal = std::ptr::null_mut();
             let r = sys::ghostty_snapshot_decoder_decode(decoder, &mut raw);
             if r != sys::SUCCESS || raw.is_null() {
@@ -119,11 +131,14 @@ impl Terminal {
             if consumed == 0 || consumed > bytes.len() {
                 consumed = bytes.len();
             }
+            if let Some(limit) = image_limit.as_ref() {
+                sys::ghostty_terminal_set(raw, sys::TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, limit as *const u64 as *const c_void);
+            }
             Ok(Decoded { terminal: Terminal { raw }, consumed, history_rows })
         }
         #[cfg(not(has_ghostty))]
         {
-            let _ = bytes;
+            let _ = (bytes, image_limit);
             Err(GhosttyError::Unavailable)
         }
     }
@@ -178,12 +193,12 @@ impl Terminal {
         Err(GhosttyError::Unavailable)
     }
 
-    /// A snapshot of this terminal whose primary scrollback keeps at least
-    /// the newest `min_history_rows` rows (or all of them, when there are
-    /// fewer), and the row count it kept. libghostty prunes whole pages, and
-    /// a page can hold thousands of short rows (measured: a 500-row limit on
-    /// 3,000 rows of `seq` left 113), so the limit doubles until enough rows
-    /// survive. The mirror itself is not modified.
+    /// A snapshot of this terminal whose primary history keeps at least
+    /// `min_history_rows` rows (or all of them, when there are fewer), and
+    /// the row count it kept. libghostty prunes whole pages, so the cut
+    /// searches the scrollback limit for the smallest one that keeps enough
+    /// rows, to within a tolerance; doubling the limit sent up to twice the
+    /// rows asked for. The mirror itself is not modified.
     pub fn encode_trimmed(&self, min_history_rows: usize) -> Result<(Vec<u8>, usize), GhosttyError> {
         let full = self.encode()?;
         #[cfg(has_ghostty)]
@@ -192,8 +207,7 @@ impl Terminal {
             if total <= min_history_rows {
                 return Ok((full, total));
             }
-            let mut limit = min_history_rows.max(1);
-            loop {
+            let probe = |limit: usize| -> Result<(Vec<u8>, usize), GhosttyError> {
                 let copy = Terminal::decode(&full)?;
                 let r = sys::ghostty_terminal_set(copy.terminal.raw, sys::TERMINAL_OPT_SCROLLBACK_MAX_LINES, &limit as *const usize as *const c_void);
                 if r != sys::SUCCESS {
@@ -201,11 +215,27 @@ impl Terminal {
                 }
                 let trimmed = copy.terminal.encode()?;
                 let kept = Terminal::decode(&trimmed)?.history_rows;
-                if kept >= min_history_rows || limit >= total {
-                    return Ok((trimmed, kept));
+                Ok((trimmed, kept))
+            };
+            let target = min_history_rows.max(1);
+            let tolerance = (target / 8).max(64);
+            let mut best: Option<(Vec<u8>, usize)> = None;
+            let (mut lo, mut hi) = (target, total);
+            while lo <= hi {
+                let mid = lo + (hi - lo) / 2;
+                let (bytes, kept) = probe(mid)?;
+                if kept >= target {
+                    let close = kept - target <= tolerance;
+                    best = Some((bytes, kept));
+                    if close || mid == lo {
+                        break;
+                    }
+                    hi = mid - 1;
+                } else {
+                    lo = mid + 1;
                 }
-                limit = limit.saturating_mul(2);
             }
+            Ok(best.unwrap_or((full, total)))
         }
         #[cfg(not(has_ghostty))]
         {
@@ -272,5 +302,57 @@ mod tests {
         // The mirror is untouched by trimming.
         let again = Terminal::decode(&decoded.terminal.encode().unwrap()).unwrap();
         assert!(again.history_rows >= 4970);
+    }
+
+    #[test]
+    fn trimming_stays_close_to_the_rows_asked_for() {
+        let bytes = fixture();
+        let mut decoded = Terminal::decode(&bytes).unwrap();
+        decoded.terminal.write(&bytes[decoded.consumed..]);
+        for want in [500usize, 1000, 2000] {
+            let (_, kept) = decoded.terminal.encode_trimmed(want).unwrap();
+            // Whole pages only: 573 rows per page in this capture, so the
+            // cut lands within one page of the ask (2000 -> 2113; doubling
+            // the limit kept 3654).
+            assert!(kept >= want && kept < want + 600, "asked {want}, kept {kept}");
+        }
+    }
+
+    /// Kitty graphics transmission of a solid RGBA image, in 4 KiB chunks.
+    fn kitty_image(id: u32, side: u32) -> Vec<u8> {
+        use base64::Engine;
+        let pixels = vec![0x7fu8; (side * side * 4) as usize];
+        let data = base64::engine::general_purpose::STANDARD.encode(pixels);
+        let chunks: Vec<&[u8]> = data.as_bytes().chunks(4096).collect();
+        let mut out = Vec::new();
+        for (index, chunk) in chunks.iter().enumerate() {
+            let more = if index + 1 < chunks.len() { 1 } else { 0 };
+            let head = if index == 0 { format!("a=t,f=32,s={side},v={side},i={id},q=2,m={more}") } else { format!("m={more}") };
+            out.extend_from_slice(format!("\x1b_G{head};").as_bytes());
+            out.extend_from_slice(chunk);
+            out.extend_from_slice(b"\x1b\\");
+        }
+        out
+    }
+
+    #[test]
+    fn an_image_budget_keeps_snapshots_small() {
+        let bytes = fixture();
+        let mut plain = Terminal::decode(&bytes).unwrap().terminal;
+        let mut budgeted = Terminal::decode_with(&bytes, Some(2 << 20)).unwrap().terminal;
+        // Four 1 MiB images, as an agent that draws pictures leaves behind.
+        for id in 1..=4 {
+            let image = kitty_image(id, 512);
+            plain.write(&image);
+            budgeted.write(&image);
+        }
+        let text = Terminal::decode(&bytes).unwrap().terminal.encode().unwrap().len();
+        let heavy = plain.encode().unwrap().len();
+        let light = budgeted.encode().unwrap().len();
+        assert!(heavy > text + (3 << 20), "images are stored: {heavy} vs text {text}");
+        assert!(light <= text + (2 << 20) + 4096, "budget holds: {light} vs text {text}");
+        // A snapshot restored under a budget drops the excess as well.
+        let restored = Terminal::decode_with(&plain.encode().unwrap(), Some(2 << 20)).unwrap().terminal;
+        assert!(restored.encode().unwrap().len() <= text + (2 << 20) + 4096);
     }
 }

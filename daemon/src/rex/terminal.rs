@@ -37,9 +37,14 @@ use crate::ghostty::{GhosttyError, Terminal};
 
 /// Default history rows in the first snapshot: enough to scroll back a few
 /// screens locally, small enough for a phone link (~15-40 KB typical).
-pub const DEFAULT_HISTORY_ROWS: usize = 2_000;
+pub const DEFAULT_HISTORY_ROWS: usize = 1_000;
 /// Pieces queued for the phone before the bridge stops queueing and re-cuts.
 const PHONE_QUEUE: usize = 512;
+/// Kitty image storage of the mirror, per screen (primary and alternate), so
+/// of every snapshot cut for a phone. The newest images that fit are kept.
+/// An agent that draws images left 18.4 MB of them in a pane whose text was
+/// 54 KB, and every attach sent all of it; 2 MiB per screen still cut 4.7 MB.
+pub const PHONE_IMAGE_BUDGET: u64 = 1 << 20;
 /// The largest attach snapshot we accept from Rex (its own cap is 64 MiB).
 const MAX_SNAPSHOT: usize = 80 << 20;
 
@@ -107,11 +112,11 @@ pub async fn bridge(
         .await?;
     let ticket = ticket.get("ticket").and_then(Value::as_str).ok_or_else(|| anyhow!("rex data.connect returned no ticket"))?.to_owned();
     // Viewing asks for the size; it only applies when nobody owns the block.
+    // No resize from the query: a fresh screen attaches before it has
+    // measured (90x30), and agents redraw their whole transcript on every
+    // resize. The phone sends its measured grid as soon as it has one.
     let _ = conn
         .call("session.own_block", json!({"session_id": session_id, "block_ids": [block_id], "mode": "request"}))
-        .await;
-    let _ = conn
-        .block_call("com.superlogical.terminal.resize", &session_id, &block_id, json!({"columns": cols, "rows": rows}))
         .await;
 
     info!(%block_id, cols, rows, history, client = ?my_client, "rex terminal bridge started");
@@ -146,7 +151,7 @@ pub async fn bridge(
             continue;
         }
         tried_at = buffer.len();
-        match Terminal::decode(&buffer) {
+        match Terminal::decode_with(&buffer, Some(PHONE_IMAGE_BUDGET)) {
             Ok(decoded) => break decoded,
             Err(GhosttyError::Incomplete) => continue,
             Err(error) => return Err(error.into()),

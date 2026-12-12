@@ -28,12 +28,13 @@ internal fun takeMouseWheelNotches(
     accumulator: Int,
     rowsPerNotch: Int,
     cap: Int,
+    carryExcess: Boolean = false,
 ): Pair<Int, Int> {
     val stride = rowsPerNotch.coerceAtLeast(1)
     val requested = accumulator / stride
     if (requested == 0) return 0 to accumulator
     val bound = cap.coerceAtLeast(1)
     val emitted = requested.coerceIn(-bound, bound)
-    val remainder = if (emitted == requested) accumulator - requested * stride else 0
+    val remainder = if (emitted == requested || carryExcess) accumulator - emitted * stride else 0
     return emitted to remainder
 }

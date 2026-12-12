@@ -811,7 +811,12 @@ class PaneSessionController(
      * Waits for the link first — after minutes in background the tunnel is dead.
      */
     fun resumeAfterBackground() {
+        val wasBackgrounded = backgrounded
         backgrounded = false
+        // A fresh screen's first ON_START: the initial attach is in flight.
+        // Restarting it opened a second stream per pane (on Rex, a second
+        // client that resized the pane to the unmeasured default grid).
+        if (!wasBackgrounded && attachJob?.isActive == true) return
         val state = session.state.value
         if (observedTargetGeneration != session.targetGeneration) {
             observedTargetGeneration = session.targetGeneration

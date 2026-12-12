@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.8.0-pre2 — 2026-12-12
+
+Rex beta, measured on live Rex panes (Claude Code, OMP, Codex, opencode).
+
+- Snapshots carry at most 1 MiB of Kitty images per screen (newest kept). An
+  OMP pane's attach snapshot was 19.5 MB: 18.4 MB of images, 54 KB of text.
+  Now 1.6-1.8 MB.
+- The history cut searches for the smallest page-aligned trim (one page held
+  573 rows): 2000 rows asked now sends 2113, not 3654. The first snapshot asks
+  for 1000 rows; scrolling to the top loads 4000, 16000, then all.
+- One stream per pane. A fresh terminal screen's first ON_START restarted the
+  attach in flight, so every pane opened twice; on Rex that was a second client
+  that resized the pane to the unmeasured 90x30 first.
+- The daemon no longer resizes a Rex pane from the attach query; the phone
+  sends its measured grid.
+- The keyboard resizes a Rex pane like a Herdr one: the visible rows above the
+  keyboard, once the height settles. The top rows no longer hide behind it.
+- Programs that own their scrolling (Rex panes) fling up to two screens at
+  0.7x velocity, and wheel rows beyond the per-event cap carry over: a 400 px
+  flick in Codex moved 245-280 px, now about 1050 px.
+- Tabs Rex named by default ("Window 15ced758") show as "#2 · omp".
+- Verified: `tools/check.sh`; connected feature-terminal 20 / terminal-ghostty
+  7 (0 failures); `tools/ci.sh` all passed with the live session unchanged
+  (after switching the AVD's Gboard back to English: Japanese romaji turned
+  the smoke's "zzz" into "っっｚ").
+
 ## 2.8.0-pre1 — 2026-12-12
 
 Rex backend (beta). Design and measurements: `docs/rex-backend-design.md`.

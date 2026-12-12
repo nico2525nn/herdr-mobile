@@ -232,6 +232,7 @@ internal fun TerminalSurface(
         // Raw SGR wheel bytes are typed input. An explicit "Mouse wheel"
         // mode must not make a shell echo them; only verified wheel agents
         // or apps that enabled mouse tracking may take this path.
+        controller.view.programOwnsScroll = backend.isRex
         controller.view.allowRawWheel = !backend.isRex &&
             dev.herdr.mobile.core.model.AgentMatrix.useWheelScroll(state.pane?.agent)
         controller.view.wheelRowsPerEvent =

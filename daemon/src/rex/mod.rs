@@ -615,6 +615,18 @@ fn agent_name(facts: Option<&BlockFacts>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A window label the user chose, or empty for Rex's own default
+/// ("Window " and the id's last eight characters): the phone then shows the
+/// tab number and its agent ("#2 · omp") instead of an id.
+fn tab_label(window_id: &str, label: &str) -> String {
+    let tail = window_id.get(window_id.len().saturating_sub(8)..).unwrap_or("");
+    if label == format!("Window {tail}") {
+        String::new()
+    } else {
+        label.to_owned()
+    }
+}
+
 pub fn build_snapshot(
     seq: i64,
     views: &[(Value, Value)],
@@ -668,7 +680,7 @@ pub fn build_snapshot(
             tabs.push(Tab {
                 id: window_id.clone(),
                 workspace_id: session_id.clone(),
-                label: window.get("label").and_then(Value::as_str).unwrap_or("").to_owned(),
+                label: tab_label(&window_id, window.get("label").and_then(Value::as_str).unwrap_or("")),
                 number: tab_number as i64 + 1,
                 status,
                 focused: active_window.as_deref() == Some(window_id.as_str()),
@@ -696,6 +708,14 @@ pub fn build_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rex_default_window_labels_become_numbered_tabs() {
+        assert_eq!(tab_label("window:01a268e6-26fb-7fd7-9e78-84ba15ced758", "Window 15ced758"), "");
+        assert_eq!(tab_label("window:01a268e6-26fb-7fd7-9e78-84ba15ced758", "build"), "build");
+        assert_eq!(tab_label("window:01a268e6-26fb-7fd7-9e78-84ba15ced758", "Window 1"), "Window 1");
+        assert_eq!(tab_label("w", "Window w"), "");
+    }
 
     fn view() -> Value {
         json!({
