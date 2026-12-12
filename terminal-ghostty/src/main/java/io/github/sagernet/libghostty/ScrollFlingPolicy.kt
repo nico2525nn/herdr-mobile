@@ -20,3 +20,11 @@ internal fun flingRangePx(rows: Int, cellHeight: Int): Int {
     val safeCell = cellHeight.coerceAtLeast(1)
     return (safeRows / 2) * safeCell
 }
+
+/**
+ * Fling travel when the program owns its scrolling (a Rex pane): two screens.
+ * The program stops at its own ends, so the bound only keeps one flick from
+ * running for seconds.
+ */
+internal fun programFlingRangePx(rows: Int, cellHeight: Int): Int =
+    rows.coerceAtLeast(1) * cellHeight.coerceAtLeast(1) * 2

@@ -522,7 +522,7 @@ class TerminalSocket(
 
     public companion object {
         /** Rex: history rows in the first snapshot (tens of KB on a phone link). */
-        public const val DEFAULT_REX_HISTORY_ROWS: Int = 2_000
+        public const val DEFAULT_REX_HISTORY_ROWS: Int = 1_000
     }
 
     private inner class Listener : WebSocketListener() {

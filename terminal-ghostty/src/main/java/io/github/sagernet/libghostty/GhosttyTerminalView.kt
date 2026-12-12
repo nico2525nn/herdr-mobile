@@ -145,6 +145,15 @@ public class GhosttyTerminalView @JvmOverloads constructor(
      */
     public var allowRawWheel: Boolean = false
 
+    /**
+     * The program in the pane owns its scrolling and its bounds (a Rex pane:
+     * the engine's own modes decide, nothing scrolls a remote host). Its
+     * flings are not cut to half a screen at quarter speed, and wheel rows a
+     * fast drag produces beyond the per-event cap carry to the next event
+     * instead of being dropped; together those made Codex feel slow.
+     */
+    public var programOwnsScroll: Boolean = false
+
     /** REMOTE_HOST: send row deltas to the server, which owns full history. */
     public var onRemoteScroll: ((rows: Int) -> Unit)? = null
 
@@ -548,12 +557,17 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         val altOrMouse =
             state and (GhosttyVt.VIEWPORT_ALTERNATE_SCREEN or GhosttyVt.VIEWPORT_MOUSE_TRACKING) != 0
         if (boundedFling(scrollRouting, altOrMouse)) {
-            val range = flingRangePx(rows, cellHeight)
+            val range = if (programOwnsScroll) {
+                programFlingRangePx(rows, cellHeight)
+            } else {
+                flingRangePx(rows, cellHeight)
+            }
+            val scale = if (programOwnsScroll) PROGRAM_FLING_VELOCITY_SCALE else FLING_TRACKING_VELOCITY_SCALE
             scroller.fling(
                 0,
                 0,
                 0,
-                -(velocityY * FLING_TRACKING_VELOCITY_SCALE).toInt(),
+                -(velocityY * scale).toInt(),
                 0,
                 0,
                 -range,
@@ -721,6 +735,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 mouseWheelAccumulator,
                 MOUSE_WHEEL_ROWS_PER_NOTCH,
                 MAX_WHEEL_NOTCHES_PER_EVENT,
+                carryExcess = programOwnsScroll,
             )
             mouseWheelAccumulator = remainder
             if (notches != 0) {
@@ -909,11 +924,12 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         if (width <= 0 || gridHeight <= 0 || !activeSession.terminalAlive) return
         val size = cellSize
         if (remoteCols > 0) {
-            // The remote side decides the grid. Ask for the size this view
-            // would fit without the keyboard (the IME never resizes a remote
-            // PTY), and render the grid the engine really has.
+            // The remote side decides the grid. Ask for what is visible, the
+            // keyboard excluded, as a local PTY would get, once the height
+            // settles; render the grid the engine really has. Keeping the
+            // keyboard-less size hid the top rows behind the keyboard.
             val fitCols = size.columnsFor(width)
-            val fitRows = size.rowsFor(gridHeight + imeInsetBottom())
+            val fitRows = size.rowsFor(gridHeight)
             val rescaled = updateRemoteFitScale()
             val changed = remoteCols != cols || remoteRows != rows
             cols = remoteCols
@@ -2628,6 +2644,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         private const val KITTY_FORMAT_GRAY = 4
         private const val WHEEL_SCROLL_ROWS = 3
         private const val FLING_TRACKING_VELOCITY_SCALE = 0.25f
+        private const val PROGRAM_FLING_VELOCITY_SCALE = 0.7f
         private const val ACTION_MODE_DRAG_HIDE_MS = 300L
         private const val ACCESSIBILITY_TEXT_DELAY_MS = 500L
 

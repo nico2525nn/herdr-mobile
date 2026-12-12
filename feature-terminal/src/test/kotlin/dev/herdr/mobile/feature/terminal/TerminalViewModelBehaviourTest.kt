@@ -245,6 +245,26 @@ class TerminalViewModelBehaviourTest {
     }
 
     @Test
+    fun `the first ON_START does not restart an attach in flight`() = runTest(dispatcher) {
+        val session = FakeHerdrSession(snapshot(oneWorkspace()))
+        session.autoAttach = false
+        val vm = TerminalViewModel(session, null, null, null, settings())
+        observe(vm)
+        // Not advanceUntilIdle: virtual time would expire the ready timeout.
+        runCurrent()
+        val opened = session.openedPanes.toList()
+        assertEquals(1, opened.size)
+
+        // A fresh screen gets ON_START while its first stream is still
+        // waiting for ready; it never went to the background.
+        vm.resumeAfterBackground()
+        runCurrent()
+
+        assertEquals("one stream per pane", opened, session.openedPanes)
+        assertEquals(0, session.connections.single().released)
+    }
+
+    @Test
     fun `typing while the stream is being re-attached is delivered`() = runTest(dispatcher) {
         val session = FakeHerdrSession(snapshot(oneWorkspace()))
         val vm = TerminalViewModel(session, null, null, null, settings())

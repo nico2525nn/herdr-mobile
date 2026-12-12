@@ -1,6 +1,6 @@
 # Rex backend design
 
-Status: beta (2.8.0-pre1). Measured against Rex 1.0.2-preview.3 (API
+Status: beta (2.8.0-pre2). Measured against Rex 1.0.2-preview.3 (API
 revision 41, libghostty-vt 1.1.0) on this host, with private servers only.
 See "Implementation status" at the end for what the beta ships.
 
@@ -271,7 +271,9 @@ The size rules above matter most for TUIs, because every SIGWINCH makes them
 replay their whole transcript:
 
 - viewing never resizes, because the phone renders the owner's grid;
-- the IME never resizes;
+- the keyboard resizes once per open or close, after the height settles
+  (pre1 never resized for it; the top rows hid behind the keyboard);
+- an attach never resizes from its query, and each pane opens one stream;
 - ownership changes only on interaction.
 
 ### 8. Inline modes where the agent offers them
@@ -296,9 +298,9 @@ Rex applies the owner's size; other viewers render the owner's grid.
   `session.disown_block`. Ownership returns to the previous claimant, and the
   server restores that client's size. The viewport-restore machinery goes
   away.
-- **The IME never resizes the PTY.** The keyboard covers or pans the view, as
-  in Rex for iOS. This removes the SIGWINCH transcript replays and the
-  post-keyboard blank.
+- **The keyboard resizes the PTY once it settles**, to the rows above it, as a
+  local terminal would. Leaving the size alone (pre1) hid the top rows behind
+  the keyboard; the view pans to the cursor row until the new grid arrives.
 - **Font size** changes resize only while the phone owns the block, coalesced
   as today.
 
@@ -371,7 +373,7 @@ Each spike has a pass condition. All run against a private Rex server
   way it owns the private Herdr session today, and runs the smoke's terminal,
   IME, reconnect and size checks against it.
 
-## Implementation status (2.8.0-pre1)
+## Implementation status (2.8.0-pre2)
 
 Shipped:
 
@@ -383,22 +385,27 @@ Shipped:
   `snapshot.required` (80 ms); OSC 7501 records drive pane status; read-ack is
   a daemon-side read mark, focus never moves; one refetch per lost hub link.
 - Terminal bridge: libghostty mirror in the daemon (static libghostty-vt 1.1.0
-  for x86_64 and aarch64 Linux), trimmed snapshot prelude (2000 rows,
-  page-granular trim that keeps at least the rows asked for), history requests
-  re-cut from the mirror, backpressure re-cut that keeps the rows the phone
-  already has. Size frame before every snapshot.
+  for x86_64 and aarch64 Linux) with 1 MiB of Kitty images per screen,
+  trimmed snapshot prelude (1000 rows; the smallest page-aligned trim that
+  keeps at least the rows asked for), history requests re-cut from the
+  mirror, backpressure re-cut that keeps the rows the phone already has. Size
+  frame before every snapshot. No resize from the attach query.
 - Ownership: `request` on view, `take` on first input, `disown` on leave. Rex
   keeps the claimant stack, so a desktop releasing hands the size back to the
   phone without a reclaim.
 - App: Rex (beta) backend choice; snapshot replace; local scrollback with a
-  history ladder (2000 → 8000 → 32000 → all); AUTO scroll routing from the
-  engine's modes (`less` scrolls 1:1 with the finger); remote grid rendering;
-  IME pans to keep the cursor row visible and never resizes the PTY; a remote
-  grid wider than the view (another client owns it) is drawn scaled to fit.
+  history ladder (1000 → 4000 → 16000 → all); AUTO scroll routing from the
+  engine's modes (`less` scrolls 1:1 with the finger; programs that own their
+  scrolling fling up to two screens); remote grid rendering; the keyboard
+  resizes the PTY to the visible rows and the view pans to keep the cursor
+  row visible while it settles; a remote grid wider than the view (another
+  client owns it) is drawn scaled to fit.
 
 Measured on the API 37 emulator against a private Rex server: snapshot cut
 24-47 ms for 3279-3654 history rows (28-31 KB); 8000-row request kept 15604
-rows (121 KB) in 45 ms; echo round trip about 42 ms.
+rows (121 KB) in 45 ms; echo round trip about 42 ms. Live OMP pane: attach
+snapshot 19.5 MB (18.4 MB Kitty images, 54 KB text) before the image budget,
+1.6-1.8 MB after.
 
 Not yet: the closed-loop TUI pieces beyond AUTO routing (shift detector,
 learned stride, optimistic scroll, flow-controlled fling, harvested

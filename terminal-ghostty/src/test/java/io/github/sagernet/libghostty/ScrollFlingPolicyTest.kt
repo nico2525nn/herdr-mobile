@@ -30,4 +30,10 @@ class ScrollFlingPolicyTest {
         assertEquals(22 * 37, flingRangePx(rows = 44, cellHeight = 37))
         assertTrue(flingRangePx(rows = 44, cellHeight = 37) < 44 * 37)
     }
+
+    @Test
+    fun `a program-owned pane flings up to two screens`() {
+        assertEquals(44 * 37 * 2, programFlingRangePx(rows = 44, cellHeight = 37))
+        assertTrue(programFlingRangePx(44, 37) > flingRangePx(44, 37))
+    }
 }

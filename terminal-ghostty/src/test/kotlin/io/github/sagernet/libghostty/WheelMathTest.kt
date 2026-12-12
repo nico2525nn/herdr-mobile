@@ -32,4 +32,12 @@ class WheelMathTest {
         assertEquals(1 to 1, takeMouseWheelNotches(4, 3, 4))
         assertEquals(4 to 0, takeMouseWheelNotches(100, 3, 4))
     }
+
+    @Test
+    fun `a program-owned pane carries rows beyond the cap instead of dropping them`() {
+        // 40 rows in one event: 4 notches now, the other 28 rows next time.
+        assertEquals(4 to 28, takeMouseWheelNotches(40, 3, 4, carryExcess = true))
+        assertEquals(-4 to -28, takeMouseWheelNotches(-40, 3, 4, carryExcess = true))
+        assertEquals(1 to 1, takeMouseWheelNotches(4, 3, 4, carryExcess = true))
+    }
 }
