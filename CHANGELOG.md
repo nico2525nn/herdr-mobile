@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.8.0-beta.3 — 2026-12-12
+
+Rex beta. Pre-release versions now use SemVer (`-beta.N`, then `-rc.N`).
+
+- Rex panes learn how many rows one wheel notch moves the program: each
+  settled gesture compares the grid before and after (row signatures) and
+  divides the shift by the notches sent; the largest of the last three
+  samples wins. A fixed three rows per notch ran Codex (one row per notch) at
+  a third of the finger: a slow 560 px drag moved 140-175 px; now the first
+  drag corrects itself (490 px) and later ones track 1:1 (560 px). No agent
+  table on Rex; OpenCode (three rows) and OMP stay 1:1.
+- Verified: `./gradlew test`; connected feature-terminal 20 / terminal-ghostty
+  7 (0 failures); `tools/ci.sh` all passed with the live session unchanged.
+
 ## 2.8.0-pre2 — 2026-12-12
 
 Rex beta, measured on live Rex panes (Claude Code, OMP, Codex, opencode).

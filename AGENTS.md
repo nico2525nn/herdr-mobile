@@ -26,7 +26,9 @@ pane.
 - **One signed APK per ABI; never a universal APK.** Releases also carry the
   daemon tarball and `install.sh`.
 - **Every published build bumps `versionCode`, pre-releases included.** A
-  pre-release and its GA never share a `versionCode`.
+  pre-release and its GA never share a `versionCode`. Pre-release versions use
+  SemVer identifiers: `X.Y.Z-beta.N`, then `X.Y.Z-rc.N` (tags `vX.Y.Z-beta.N`;
+  2.8.0-pre1/pre2 predate this).
 
 ## Architecture & Data Flow
 

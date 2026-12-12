@@ -40,4 +40,22 @@ class WheelMathTest {
         assertEquals(-4 to -28, takeMouseWheelNotches(-40, 3, 4, carryExcess = true))
         assertEquals(1 to 1, takeMouseWheelNotches(4, 3, 4, carryExcess = true))
     }
+
+    @Test
+    fun `a scrolled grid reports its row shift and a redraw reports none`() {
+        val before = longArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+        // Wheel down three rows: rows 4..8 are now at the top.
+        assertEquals(3, estimateRowShift(before, longArrayOf(4, 5, 6, 7, 8, 9, 10, 11)))
+        assertEquals(-2, estimateRowShift(before, longArrayOf(20, 21, 1, 2, 3, 4, 5, 6)))
+        assertEquals(null, estimateRowShift(before, longArrayOf(31, 32, 33, 34, 35, 36, 37, 38)))
+    }
+
+    @Test
+    fun `stride samples need movement in the wheel direction`() {
+        assertEquals(1, wheelStrideSample(shiftRows = 6, notches = 6))
+        assertEquals(3, wheelStrideSample(shiftRows = -15, notches = -5))
+        assertEquals(1, wheelStrideSample(shiftRows = -1, notches = -1))
+        assertEquals(null, wheelStrideSample(shiftRows = 0, notches = 6))
+        assertEquals(null, wheelStrideSample(shiftRows = -6, notches = 6))
+    }
 }

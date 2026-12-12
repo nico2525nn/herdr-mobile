@@ -154,6 +154,76 @@ public class GhosttyTerminalView @JvmOverloads constructor(
      */
     public var programOwnsScroll: Boolean = false
 
+    /**
+     * Identifies the pane whose wheel stride this view learns, or null to not
+     * learn. The xterm convention is three rows per notch, but Codex moves
+     * one, so a fixed three ran its drag at a third of the finger. With a key,
+     * every settled wheel gesture compares the grid before and after and
+     * records how many rows one notch really moved; the largest of the last
+     * samples is the stride from then on. A slow drag settles after each
+     * notch, so the first gesture already corrects itself.
+     */
+    public var wheelStrideKey: String? = null
+
+    private var strideProbeBefore: LongArray? = null
+    private var strideProbeNotches = 0
+    private val strideProbeRunnable = Runnable { finishStrideProbe() }
+
+    private fun effectiveWheelStride(): Int =
+        wheelStrideKey?.let { learnedWheelStrides[it]?.maxOrNull() } ?: MOUSE_WHEEL_ROWS_PER_NOTCH
+
+    private fun noteWheelNotches(notches: Int) {
+        if (wheelStrideKey == null || notches == 0) return
+        if (strideProbeBefore == null) {
+            strideProbeBefore = rowSignatures()
+            strideProbeNotches = 0
+        }
+        strideProbeNotches += notches
+        removeCallbacks(strideProbeRunnable)
+        postDelayed(strideProbeRunnable, STRIDE_PROBE_SETTLE_MS)
+    }
+
+    private fun finishStrideProbe() {
+        val before = strideProbeBefore ?: return
+        val notches = strideProbeNotches
+        strideProbeBefore = null
+        strideProbeNotches = 0
+        val key = wheelStrideKey ?: return
+        val afterSig = rowSignatures()
+        val shift = estimateRowShift(before, afterSig) ?: return
+        val sample = wheelStrideSample(shift, notches) ?: return
+        // A gesture that reached the program's end moved less than it
+        // asked: keep a few samples and trust the largest.
+        val samples = learnedWheelStrides.getOrPut(key) { ArrayDeque() }
+        samples.addLast(sample)
+        while (samples.size > STRIDE_SAMPLES) samples.removeFirst()
+    }
+
+    /** One FNV-1a hash per grid row over its cell text; 0 for a blank row. */
+    private fun rowSignatures(): LongArray {
+        val out = LongArray(rows)
+        if (gridTextLength.size != rows * cols) return out
+        for (row in 0 until minOf(rows, gridRowChars.size)) {
+            val chars = gridRowChars[row]
+            var hash = -0x340d631b7bdddcdbL
+            var blank = true
+            val base = row * cols
+            for (col in 0 until cols) {
+                val length = gridTextLength[base + col]
+                val offset = gridTextOffset[base + col]
+                if (length == 0 || offset + length > chars.size) continue
+                for (k in offset until offset + length) {
+                    val ch = chars[k]
+                    if (ch != ' ') blank = false
+                    hash = (hash xor ch.code.toLong()) * 0x100000001b3L
+                }
+                hash = (hash xor col.toLong()) * 0x100000001b3L
+            }
+            out[row] = if (blank) 0L else hash or 1L
+        }
+        return out
+    }
+
     /** REMOTE_HOST: send row deltas to the server, which owns full history. */
     public var onRemoteScroll: ((rows: Int) -> Unit)? = null
 
@@ -733,7 +803,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             mouseWheelAccumulator += deltaRows
             val (notches, remainder) = takeMouseWheelNotches(
                 mouseWheelAccumulator,
-                MOUSE_WHEEL_ROWS_PER_NOTCH,
+                effectiveWheelStride(),
                 MAX_WHEEL_NOTCHES_PER_EVENT,
                 carryExcess = programOwnsScroll,
             )
@@ -747,6 +817,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 repeat(abs(notches)) {
                     sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_PRESS, button, col, row)
                 }
+                noteWheelNotches(notches)
             }
             return
         }
@@ -2608,6 +2679,11 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     public companion object {
         /** xterm convention: one wheel notch advances about three rows. */
         private const val MOUSE_WHEEL_ROWS_PER_NOTCH = 3
+        private const val STRIDE_PROBE_SETTLE_MS = 300L
+        private const val STRIDE_SAMPLES = 3
+
+        /** Learned rows per wheel notch, by [wheelStrideKey]; process-wide. */
+        private val learnedWheelStrides = HashMap<String, ArrayDeque<Int>>()
         /** A fling can carry hundreds of rows; cap input per frame so the
          *  remote app is not flooded (it kept scrolling after the finger). */
         private const val MAX_WHEEL_NOTCHES_PER_EVENT = 4
