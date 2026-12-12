@@ -134,9 +134,15 @@ fi
 
 echo "== syncing daemon sources -> $WORK/daemon"
 rsync -a --delete "$ROOT/daemon/src/" "$WORK/daemon/src/"
-for f in Cargo.toml Cargo.lock; do
+for f in Cargo.toml Cargo.lock build.rs; do
   [ -f "$ROOT/daemon/$f" ] && cp "$ROOT/daemon/$f" "$WORK/daemon/$f"
 done
+# The static libghostty-vt the Rex bridge links (build.rs); without it the
+# build succeeds but Rex panes answer "unavailable".
+if [ -d "$ROOT/daemon/vendor" ]; then
+  mkdir -p "$WORK/daemon/vendor"
+  rsync -a --delete "$ROOT/daemon/vendor/" "$WORK/daemon/vendor/"
+fi
 
 echo "== building release (offline)"
 ( cd "$WORK/daemon" && cargo build --release --offline )

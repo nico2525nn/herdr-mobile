@@ -4,6 +4,11 @@
 
 Rex backend (beta). Design and measurements: `docs/rex-backend-design.md`.
 
+- `tools/deploy-daemon.sh` syncs `daemon/build.rs` and `daemon/vendor/` to the
+  service clone. Without them the deployed daemon builds without libghostty.
+  The pre1 release went out without a daemon deploy, so the running service
+  answered Rex requests as TUI: choosing Rex changed nothing until the deploy.
+
 - Daemon: `--backend rex` / `--rex-socket`, or per request with
   `X-Herdr-Backend: rex`. Rex sessions, windows and blocks are workspaces,
   tabs and panes; create, rename, close and reorder work. OSC 7501 drives pane
