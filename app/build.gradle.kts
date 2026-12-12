@@ -26,8 +26,8 @@ android {
         applicationId = "dev.herdr.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 106
-        versionName = "2.8.0-pre2"
+        versionCode = 107
+        versionName = "2.8.0-beta.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

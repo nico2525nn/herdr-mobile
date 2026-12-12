@@ -1,6 +1,6 @@
 # Rex backend design
 
-Status: beta (2.8.0-pre2). Measured against Rex 1.0.2-preview.3 (API
+Status: beta (2.8.0-beta.3). Measured against Rex 1.0.2-preview.3 (API
 revision 41, libghostty-vt 1.1.0) on this host, with private servers only.
 See "Implementation status" at the end for what the beta ships.
 
@@ -373,7 +373,7 @@ Each spike has a pass condition. All run against a private Rex server
   way it owns the private Herdr session today, and runs the smoke's terminal,
   IME, reconnect and size checks against it.
 
-## Implementation status (2.8.0-pre2)
+## Implementation status (2.8.0-beta.3)
 
 Shipped:
 
@@ -396,7 +396,8 @@ Shipped:
 - App: Rex (beta) backend choice; snapshot replace; local scrollback with a
   history ladder (1000 → 4000 → 16000 → all); AUTO scroll routing from the
   engine's modes (`less` scrolls 1:1 with the finger; programs that own their
-  scrolling fling up to two screens); remote grid rendering; the keyboard
+  scrolling fling up to two screens, and each pane learns its rows per wheel
+  notch from what a gesture moved, so Codex tracks 1:1 without a table); remote grid rendering; the keyboard
   resizes the PTY to the visible rows and the view pans to keep the cursor
   row visible while it settles; a remote grid wider than the view (another
   client owns it) is drawn scaled to fit.
@@ -407,7 +408,7 @@ rows (121 KB) in 45 ms; echo round trip about 42 ms. Live OMP pane: attach
 snapshot 19.5 MB (18.4 MB Kitty images, 54 KB text) before the image budget,
 1.6-1.8 MB after.
 
-Not yet: the closed-loop TUI pieces beyond AUTO routing (shift detector,
-learned stride, optimistic scroll, flow-controlled fling, harvested
+Not yet: the closed-loop TUI pieces beyond AUTO routing and the learned
+wheel stride (optimistic scroll, flow-controlled fling, harvested
 transcript), the "sized by" chip and horizontal pan, inline agent modes.
 

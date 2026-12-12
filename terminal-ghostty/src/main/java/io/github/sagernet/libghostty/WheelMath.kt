@@ -38,3 +38,51 @@ internal fun takeMouseWheelNotches(
     val remainder = if (emitted == requested || carryExcess) accumulator - emitted * stride else 0
     return emitted to remainder
 }
+
+/**
+ * How many rows the content moved between two grids, from per-row
+ * signatures (0 = blank row, never matched). Positive: the content moved up
+ * (`after[i] == before[i + shift]`), as a wheel-down scroll does. Null when
+ * no shift explains enough of the non-blank rows (the screen was redrawn,
+ * not scrolled).
+ */
+internal fun estimateRowShift(before: LongArray, after: LongArray): Int? {
+    val n = minOf(before.size, after.size)
+    if (n < 4) return null
+    var bestShift = 0
+    var bestScore = -1
+    var bestOverlap = 0
+    for (shift in -(n - 1)..(n - 1)) {
+        var score = 0
+        var overlap = 0
+        for (i in 0 until n) {
+            val j = i + shift
+            if (j < 0 || j >= n) continue
+            val a = after[i]
+            val b = before[j]
+            if (a == 0L || b == 0L) continue
+            overlap++
+            if (a == b) score++
+        }
+        if (score > bestScore || (score == bestScore && kotlin.math.abs(shift) < kotlin.math.abs(bestShift))) {
+            bestShift = shift
+            bestScore = score
+            bestOverlap = overlap
+        }
+    }
+    if (bestScore < 3 || bestScore * 10 < bestOverlap * 6) return null
+    return bestShift
+}
+
+/**
+ * Rows one wheel notch moved the program, from a settled gesture: the shift
+ * over the notches sent, or null when the sample says nothing (no movement
+ * or a direction mismatch). A slow drag settles after every notch, so a
+ * single notch is a sample too: its shift is exact.
+ */
+internal fun wheelStrideSample(shiftRows: Int, notches: Int): Int? {
+    if (notches == 0 || shiftRows == 0) return null
+    if ((shiftRows > 0) != (notches > 0)) return null
+    val stride = (kotlin.math.abs(shiftRows).toFloat() / kotlin.math.abs(notches)).let { kotlin.math.round(it).toInt() }
+    return stride.takeIf { it in 1..10 }
+}
