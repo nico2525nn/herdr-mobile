@@ -1,6 +1,8 @@
 package dev.herdr.mobile.core.network
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -18,6 +20,27 @@ class RexRecordTest {
         assertEquals(
             RexRecord.Size(cols = 120, rows = 40, owner = false),
             parseRexRecord("""{"type":"size","cols":120,"rows":40,"owner":false}"""),
+        )
+    }
+
+    @Test
+    fun onlyAZstdReadyTurnsDecodingOn() {
+        assertTrue(isZstdReady("""{"type":"ready","paneId":"b","cols":0,"compression":"zstd"}"""))
+        assertFalse(isZstdReady("""{"type":"ready","paneId":"b","cols":0}"""))
+        assertFalse(isZstdReady("""{"type":"ready","compression":"zlib"}"""))
+        assertFalse(isZstdReady("""{"type":"size","compression":"zstd"}"""))
+    }
+
+    @Test
+    fun sideImageRecords() {
+        val image = RexImage(id = 7, hash = "00ff00ff00ff00ff00ff00ff00ff00ff", width = 800, height = 450)
+        assertEquals(
+            RexRecord.Images(listOf(image)),
+            parseRexRecord("""{"type":"images","items":[{"id":7,"hash":"${image.hash}","width":800,"height":450},{"id":8}]}"""),
+        )
+        assertEquals(
+            RexRecord.ImageHeader(image),
+            parseRexRecord("""{"type":"image","id":7,"hash":"${image.hash}","width":800,"height":450,"bytes":14284}"""),
         )
     }
 

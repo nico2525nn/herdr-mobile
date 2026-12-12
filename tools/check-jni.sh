@@ -34,7 +34,24 @@ for so in "${LIBS[@]}"; do
   done
 done
 
+# core-network's zstd decoder (ZstdStream.kt).
+ZSRC="$ROOT/core-network/src/main/kotlin/dev/herdr/mobile/core/network/ZstdStream.kt"
+ZDIR="$ROOT/core-network/build/intermediates/library_jni/debug/copyDebugJniLibsProjectOnly/jni"
+mapfile -t ZLIBS < <(printf '%s\n' "$ZDIR"/*/libherdr_zstd.so)
+[[ ${#ZLIBS[@]} -gt 0 ]] || { echo "check-jni: no libherdr_zstd.so under $ZDIR (build :core-network first)" >&2; exit 1; }
+mapfile -t ZNAMES < <(grep -oE 'external fun [A-Za-z0-9_]+' "$ZSRC" | awk '{print $3}' | sort -u)
+for so in "${ZLIBS[@]}"; do
+  abi="$(basename "$(dirname "$so")")"
+  symbols="$(nm -D --defined-only "$so" 2>/dev/null || true)"
+  for name in "${ZNAMES[@]}"; do
+    if ! grep -q "Java_dev_herdr_mobile_core_network_ZstdStream_$name\$" <<<"$symbols"; then
+      echo "check-jni: $abi missing zstd JNI symbol for $name" >&2
+      missing=1
+    fi
+  done
+done
+
 if (( missing )); then
   exit 1
 fi
-echo "JNI symbols OK (${#NAMES[@]} methods, ${#LIBS[@]} ABIs)"
+echo "JNI symbols OK (${#NAMES[@]} + ${#ZNAMES[@]} methods, ${#LIBS[@]} ABIs)"

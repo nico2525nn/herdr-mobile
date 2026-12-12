@@ -42,6 +42,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/workspace/{workspace_id}/move", post(workspace_move))
         .route("/v1/herdr/update", get(herdr_update_status))
         .route("/v1/herdr/update/run", post(herdr_update_run))
+        .route("/v1/daemon/update", get(daemon_update_status))
+        .route("/v1/daemon/update/run", post(daemon_update_run))
         .with_state(state)
 }
 
@@ -975,6 +977,37 @@ async fn herdr_update_run(State(state): State<AppState>, headers: HeaderMap) -> 
     }
 }
 
+/// This daemon's release and the newest one it can update itself to.
+async fn daemon_update_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(e) = check_auth(&state, &headers) {
+        return e;
+    }
+    let status = state.self_updater.status().await;
+    (
+        StatusCode::OK,
+        Json(json!({
+            "currentVersion": status.current,
+            "latestVersion": status.latest,
+            "updateAvailable": status.update_available,
+            "supervised": status.supervised,
+            "error": status.error,
+        })),
+    )
+        .into_response()
+}
+
+/// Installs the newest release over this binary; the daemon then exits and
+/// systemd starts the new one.
+async fn daemon_update_run(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(e) = check_auth(&state, &headers) {
+        return e;
+    }
+    match state.self_updater.run().await {
+        Ok(version) => (StatusCode::OK, Json(json!({"ok": true, "version": version, "restarting": true}))).into_response(),
+        Err(e) => api_error(StatusCode::CONFLICT, "daemon_update_failed", format!("{e:#}")),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Events WebSocket
 // ---------------------------------------------------------------------------
@@ -1276,10 +1309,12 @@ async fn terminal_ws(
             .unwrap_or(crate::rex::terminal::DEFAULT_HISTORY_ROWS)
             .clamp(0, 1_000_000);
         let snapshot_ok = query.get("prelude").map(|value| value == "snapshot").unwrap_or(false);
+        let compress = query.get("compress").map(|value| value == "zstd").unwrap_or(false);
+        let side_images = query.get("images").map(|value| value == "webp").unwrap_or(false);
         let rex = state.rex.clone();
         let block = pane_id.clone();
         return ws.on_upgrade(move |socket| async move {
-            if let Err(error) = crate::rex::terminal::bridge(socket, rex, block.clone(), cols, rows, history, snapshot_ok).await {
+            if let Err(error) = crate::rex::terminal::bridge(socket, rex, block.clone(), cols, rows, history, snapshot_ok, compress, side_images).await {
                 warn!("rex terminal bridge for {block} ended: {error:#}");
             }
         });

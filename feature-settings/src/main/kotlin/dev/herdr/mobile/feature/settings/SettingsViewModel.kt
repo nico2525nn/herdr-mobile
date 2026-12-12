@@ -15,6 +15,8 @@ import dev.herdr.mobile.core.model.TerminalFont
 import dev.herdr.mobile.core.model.ThemeMode
 import dev.herdr.mobile.core.model.TransportMode
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,6 +34,7 @@ data class SettingsUiState(
     val error: UiMessage? = null,
     /** TOFU prompt: server presented an unknown host key during the last test. */
     val pendingHostKey: PendingHostKey? = null,
+    val daemonUpdate: DaemonUpdateState = DaemonUpdateState.Unknown,
 )
 
 /** Fingerprint + known_hosts line the user is asked to approve (TOFU). */
@@ -47,13 +50,16 @@ data class PendingHostKey(
 
 class SettingsViewModel(
     private val repository: SettingsRepository,
+    private val daemonUpdates: DaemonUpdates? = null,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _ui.asStateFlow()
 
     private var testJob: Job? = null
+    private var daemonJob: Job? = null
     init {
+        checkDaemonUpdate()
         viewModelScope.launch {
             repository.settings.collect { settings ->
                 _ui.value = _ui.value.copy(settings = settings)
@@ -365,6 +371,47 @@ class SettingsViewModel(
         return null
     }
 
+    fun checkDaemonUpdate() {
+        val updates = daemonUpdates ?: return
+        if (daemonJob?.isActive == true) return
+        daemonJob = viewModelScope.launch {
+            setDaemonUpdate(DaemonUpdateState.Checking)
+            setDaemonUpdate(
+                runCatching { updates.status() }.fold(
+                    onSuccess = { DaemonUpdateState.Ready(it) },
+                    onFailure = {
+                        if (it is CancellationException) throw it
+                        DaemonUpdateState.Unknown
+                    },
+                ),
+            )
+        }
+    }
+
+    fun runDaemonUpdate() {
+        val updates = daemonUpdates ?: return
+        val ready = _ui.value.daemonUpdate as? DaemonUpdateState.Ready ?: return
+        daemonJob?.cancel()
+        daemonJob = viewModelScope.launch {
+            setDaemonUpdate(DaemonUpdateState.Installing(ready.update.latestVersion))
+            runCatching { updates.run() }
+                .onSuccess { version ->
+                    setDaemonUpdate(DaemonUpdateState.Installed(version))
+                    // The link reconnects on its own; re-read once the new daemon is up.
+                    delay(DAEMON_RESTART_MS)
+                    setDaemonUpdate(runCatching { DaemonUpdateState.Ready(updates.status()) }.getOrElse { DaemonUpdateState.Installed(version) })
+                }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    setDaemonUpdate(DaemonUpdateState.Failed(it.message ?: it.javaClass.simpleName))
+                }
+        }
+    }
+
+    private fun setDaemonUpdate(state: DaemonUpdateState) {
+        _ui.value = _ui.value.copy(daemonUpdate = state)
+    }
+
     fun testConnection() {
         testJob?.cancel()
         testJob = viewModelScope.launch {
@@ -435,9 +482,16 @@ class SettingsViewModel(
         _ui.value = _ui.value.copy(error = null, testResult = null)
     }
 
-    class Factory(private val repository: SettingsRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val repository: SettingsRepository,
+        private val daemonUpdates: DaemonUpdates? = null,
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            SettingsViewModel(repository) as T
+            SettingsViewModel(repository, daemonUpdates) as T
+    }
+
+    private companion object {
+        const val DAEMON_RESTART_MS = 6_000L
     }
 }

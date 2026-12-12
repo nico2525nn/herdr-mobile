@@ -391,4 +391,14 @@ class ModelContractTest {
         assertTrue(!AgentMatrix.alwaysBracket("unknown-agent"))
         assertTrue(!AgentMatrix.alwaysBracket(""))
     }
+
+    @Test
+    fun `an unlabelled tab is named by its directory`() {
+        val pane = Pane(id = "p", tabId = "t", workspaceId = "w", cwd = "/home/nico/dev/t3code")
+        val tab = Tab(id = "t", workspaceId = "w", number = 2, panes = listOf(pane))
+        assertEquals("t3code", tab.displayLabel(home = "/home/nico"))
+        assertEquals("~", tab.copy(panes = listOf(pane.copy(cwd = "/home/nico/"))).displayLabel("/home/nico"))
+        assertEquals("build", tab.copy(label = "build").displayLabel("/home/nico"))
+        assertEquals("#2", tab.copy(panes = listOf(pane.copy(cwd = null))).displayLabel)
+    }
 }

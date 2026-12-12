@@ -131,7 +131,47 @@ What the phone receives on `/v1/terminal/{paneId}`:
 4. **Backpressure.** The phone's outbound queue is bounded. On overflow the
    daemon drops the queue and sends a fresh prelude from the mirror (resync in
    place). `lagged_resync` reattaches disappear.
-5. **Reconnect.** A phone reconnect within the mirror's lifetime is served
+5. **Compression (2.8.0-beta.6).** With `compress=zstd` in the attach query
+   the daemon says `"compression":"zstd"` in `ready`; every binary frame after
+   it is one flushed chunk of a single zstd stream (level 3) per connection,
+   snapshots included. A one-byte frame is raw: a compressed chunk is never
+   one byte, and zstd loses its match history after a flushed one-byte block.
+   Measured on recorded live streams (bytes on the wire incl. WebSocket
+   headers, share of raw):
+
+   | Stream | per-frame zlib ≥1 KB | zlib stream | zstd-3 stream |
+   |---|---|---|---|
+   | Codex answer (927 frames, 890 KB) | 49.2% | 29.1% | 12.0% |
+   | Claude Code answer (93 frames) | 53.8% | 14.1% | 13.3% |
+   | Shell session (`top`, `ls`, `git log`) | 27.3% | 20.6% | 8.6% |
+
+   Worst frame 0.6 ms to compress. The OMP snapshot: zlib-1 99 KB in 10 ms,
+   zstd-3 52 KB in 2 ms. Queued output is merged before compressing (never
+   waited for).
+6. **Images beside the snapshot.** A cut keeps only images visible in the
+   viewport (the render state's drawn images, which covers virtual
+   placements, plus direct placements overlapping the viewport); images only
+   in scrollback are deleted on the copy and unplaced ones go to the storage
+   limit. With `images=webp` too, visible images are lifted: a Kitty
+   root-frame edit (`a=f,r=1,X=1`, zlib zeros) blanks their pixels and keeps
+   their placements (a re-transmit deletes placements; the default frame
+   edit alpha-blends, so `X=1`). The snapshot is followed by
+   `{"type":"images","items":[{"id","hash","width","height"}]}`; the phone
+   fills cached hashes and sends `images_want` for the rest; each answer is
+   `{"type":"image",...,"format","bytes"}` and one frame with a WebP (q80) or
+   the program's original PNG, whichever is smaller. Measured (wire bytes):
+
+   | Image | RGBA | zstd of pixels | original PNG | WebP q80 |
+   |---|---|---|---|---|
+   | Photo 800x450 | 1.44 MB | 755 KB | 420 KB | 14 KB |
+   | Photo 480x270 | 518 KB | — | 168 KB | 7.6 KB |
+   | UI screenshot 360x800 | 1.15 MB | 54 KB | 74 KB | 14 KB |
+   | UI screenshot 300 wide | 162 KB | — | 21 KB | 4.0 KB |
+
+   The daemon's libghostty gets a PNG decoder (`png` crate) and files each
+   original by the hash of its pixels; without a decoder Kitty `f=100`
+   images never reached the mirror.
+7. **Reconnect.** A phone reconnect within the mirror's lifetime is served
    instantly from the mirror. Mirrors live while a phone views the block, plus
    a TTL (default 10 min), and are then closed. The daemon-to-Rex side uses
    RESUME, which needs the same principal; the daemon is the principal.
@@ -369,11 +409,13 @@ Each spike has a pass condition. All run against a private Rex server
   - property tests for S3 (mirror and prelude equality);
   - the libghostty-vt host static library is built from the same signed 1.1.0
     tarball as the Android ABIs.
-- **Device:** `tools/ci.sh --backend rex` owns a private Rex server, the same
-  way it owns the private Herdr session today, and runs the smoke's terminal,
-  IME, reconnect and size checks against it.
+- **Wire:** `tools/rex-smoke.sh` owns a private Rex server and a Rex-only
+  daemon and checks compression, echo, history re-cut, resize and side
+  images over the protocol.
+- **Device:** live Rex panes only through a Rex-only daemon on its own port
+  (AGENTS.md).
 
-## Implementation status (2.8.0-beta.5)
+## Implementation status (2.8.0-beta.6)
 
 Shipped:
 
@@ -385,16 +427,19 @@ Shipped:
   `snapshot.required` (80 ms); OSC 7501 records drive pane status; read-ack is
   a daemon-side read mark, focus never moves; one refetch per lost hub link.
 - Terminal bridge: libghostty mirror in the daemon (static libghostty-vt 1.1.0
-  for x86_64 and aarch64 Linux) with 1 MiB of Kitty images per screen,
-  trimmed snapshot prelude (1000 rows; the smallest page-aligned trim that
-  keeps at least the rows asked for), history requests re-cut from the
-  mirror, backpressure re-cut that keeps the rows the phone already has. Size
+  for x86_64 and aarch64 Linux, with a PNG decoder) with 64 MiB of Kitty
+  images per screen, trimmed snapshot prelude (150 rows; the smallest
+  page-aligned trim that keeps at least the rows asked for, found by peeling
+  pages off an image-free copy), only visible images, zstd stream
+  compression, visible images sent beside the snapshot as WebP or their
+  original PNG, history requests re-cut from the mirror, backpressure re-cut that keeps the rows the phone already has. Size
   frame before every snapshot. No resize from the attach query.
 - Ownership: `request` on view, `take` on first input, `disown` on leave. Rex
   keeps the claimant stack, so a desktop releasing hands the size back to the
   phone without a reclaim.
 - App: Rex (beta) backend choice; snapshot replace; local scrollback with a
-  history ladder (1000 → 4000 → 16000 → all); AUTO scroll routing from the
+  history ladder (150 → 1000 → 4000 → 16000 → all); zstd decoder (JNI,
+  vendored 1.5.7); side images from a day-long disk cache; AUTO scroll routing from the
   engine's modes (`less` scrolls 1:1 with the finger; programs that own their
   scrolling fling up to two screens and send one wheel notch per finger row,
   corrected per agent from what the program moved: a lower bound mid-gesture,
@@ -408,7 +453,9 @@ Measured on the API 37 emulator against a private Rex server: snapshot cut
 24-47 ms for 3279-3654 history rows (28-31 KB); 8000-row request kept 15604
 rows (121 KB) in 45 ms; echo round trip about 42 ms. Live OMP pane: attach
 snapshot 19.5 MB (18.4 MB Kitty images, 54 KB text) before the image budget,
-1.6-1.8 MB after.
+1.6-1.8 MB after. beta.6: OMP cut 167 ms (was about 700 ms), 248 KB raw
+(its 8 MB of images were no longer on screen), 23 KB on the wire; a 1000-row
+history re-cut of a shell pane 896 B on the wire.
 
 Not yet: the closed-loop TUI pieces beyond AUTO routing and the learned
 wheel stride (optimistic scroll, flow-controlled fling, harvested

@@ -3,6 +3,7 @@ package dev.herdr.mobile.feature.settings
 import dev.herdr.mobile.core.model.AppSettings
 import dev.herdr.mobile.core.model.BackendMode
 import dev.herdr.mobile.core.model.ConnectionTestResult
+import dev.herdr.mobile.core.model.DaemonUpdate
 import dev.herdr.mobile.core.model.HostProfile
 import dev.herdr.mobile.core.model.TransportMode
 import dev.herdr.mobile.core.model.TerminalColorScheme
@@ -106,6 +107,31 @@ class SettingsViewModelTest {
         host = "host-$id",
         username = "nico",
     )
+
+    @Test
+    fun `a daemon update installs the offered release and re-reads the daemon after its restart`() = runTest(dispatcher) {
+        var installed = false
+        val updates = object : DaemonUpdates {
+            override suspend fun status() = if (installed) {
+                DaemonUpdate(currentVersion = "v2.8.0-beta.6", latestVersion = "v2.8.0-beta.6", supervised = true)
+            } else {
+                DaemonUpdate(currentVersion = "v2.8.0-beta.5", latestVersion = "v2.8.0-beta.6", updateAvailable = true, supervised = true)
+            }
+            override suspend fun run(): String {
+                installed = true
+                return "v2.8.0-beta.6"
+            }
+        }
+        val model = SettingsViewModel(FakeRepository(), updates)
+        advanceUntilIdle()
+        assertEquals(true, (model.uiState.value.daemonUpdate as DaemonUpdateState.Ready).update.updateAvailable)
+
+        model.runDaemonUpdate()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(DaemonUpdateState.Installed("v2.8.0-beta.6"), model.uiState.value.daemonUpdate)
+        advanceUntilIdle()
+        assertEquals("v2.8.0-beta.6", (model.uiState.value.daemonUpdate as DaemonUpdateState.Ready).update.currentVersion)
+    }
 
     @Test
     fun `numeric settings are clamped to their supported range`() = runTest(dispatcher) {

@@ -41,7 +41,7 @@ run() {
   fi
 }
 
-gradle_tests() { ./gradlew test :terminal-ghostty:assembleDebug --offline --console=plain; }
+gradle_tests() { ./gradlew test :terminal-ghostty:assembleDebug :core-network:assembleDebug --offline --console=plain; }
 cargo_tests()  { ( cd daemon && cargo test --release --offline ); }
 
 run "JVM unit tests + native build" gradle_tests

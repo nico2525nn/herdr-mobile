@@ -10,6 +10,7 @@ mod herdrcore;
 mod model;
 mod rex;
 mod scroll_policy;
+mod self_update;
 mod terminal;
 mod update;
 
@@ -45,6 +46,7 @@ pub struct AppState {
     pub rex: rex::RexBackend,
     pub terminals: Arc<terminal::TerminalRegistry>,
     pub updater: UpdateWatcher,
+    pub self_updater: Arc<self_update::SelfUpdater>,
     pub started_at: Instant,
 }
 
@@ -135,6 +137,7 @@ async fn main() -> Result<()> {
         rex,
         terminals,
         updater,
+        self_updater: Arc::new(self_update::SelfUpdater::default()),
         started_at: Instant::now(),
     };
 

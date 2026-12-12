@@ -66,6 +66,26 @@ internal sealed interface RexRecord {
 
     /** The block's real grid, and whether this phone owns its size. */
     data class Size(val cols: Int, val rows: Int, val owner: Boolean) : RexRecord
+
+    /** Images the last snapshot carries with zeroed pixels, to fill in. */
+    data class Images(val items: List<RexImage>) : RexRecord
+
+    /** The next binary frame is the WebP of [image]. */
+    data class ImageHeader(val image: RexImage) : RexRecord
+}
+
+internal data class RexImage(val id: Int, val hash: String, val width: Int, val height: Int)
+
+/** The daemon's `ready` says every binary frame from here on is zstd. */
+internal fun isZstdReady(text: String): Boolean {
+    if (!text.contains("\"compression\"")) return false
+    val obj = try {
+        HerdrJson.parseToJsonElement(text).jsonObject
+    } catch (_: Exception) {
+        return false
+    }
+    return (obj["type"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull == "ready" &&
+        (obj["compression"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull == "zstd"
 }
 
 /** Parses a Rex-only record, or null for anything else (the Herdr records). */
@@ -83,6 +103,13 @@ internal fun parseRexRecord(text: String): RexRecord? {
             if (bytes <= 0) return null
             RexRecord.SnapshotHeader(bytes, int("historyRows") ?: 0)
         }
+        "images" -> {
+            val items = (obj["items"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { item ->
+                (item as? kotlinx.serialization.json.JsonObject)?.let(::rexImage)
+            } ?: return null
+            RexRecord.Images(items)
+        }
+        "image" -> rexImage(obj)?.let(RexRecord::ImageHeader)
         "size" -> {
             val cols = int("cols") ?: return null
             val rows = int("rows") ?: return null
@@ -91,6 +118,15 @@ internal fun parseRexRecord(text: String): RexRecord? {
         }
         else -> null
     }
+}
+
+private fun rexImage(obj: kotlinx.serialization.json.JsonObject): RexImage? {
+    fun text(key: String) = (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+    val id = text("id")?.toIntOrNull() ?: return null
+    val hash = text("hash") ?: return null
+    val width = text("width")?.toIntOrNull()?.takeIf { it in 1..16_384 } ?: return null
+    val height = text("height")?.toIntOrNull()?.takeIf { it in 1..16_384 } ?: return null
+    return RexImage(id, hash, width, height)
 }
 
 /**

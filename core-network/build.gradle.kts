@@ -6,9 +6,21 @@ plugins {
 android {
     namespace = "dev.herdr.mobile.core.network"
     compileSdk = 37
+    // Same pinned NDK as :terminal-ghostty (AGP 9.5's preferred 28.2 is absent).
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         minSdk = 26
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        }
+    }
+
+    // zstd decoder for compressed Rex terminal streams (vendor/zstd).
+    externalNativeBuild {
+        cmake {
+            path("CMakeLists.txt")
+        }
     }
 
     compileOptions {

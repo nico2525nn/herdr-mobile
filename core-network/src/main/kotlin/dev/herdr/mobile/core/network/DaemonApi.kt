@@ -2,6 +2,7 @@ package dev.herdr.mobile.core.network
 
 import dev.herdr.mobile.core.model.AgentReport
 import dev.herdr.mobile.core.model.HealthReport
+import dev.herdr.mobile.core.model.DaemonUpdate
 import dev.herdr.mobile.core.model.HerdrUpdate
 import dev.herdr.mobile.core.model.InputRequest
 import dev.herdr.mobile.core.model.Pane
@@ -234,6 +235,26 @@ class DaemonApi(
         }
         val obj = HerdrJson.parseToJsonElement(text).jsonObject
         return obj["log"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    }
+
+    suspend fun daemonUpdateStatus(): DaemonUpdate =
+        HerdrJson.decodeFromString(DaemonUpdate.serializer(), execute(request("GET", "v1/daemon/update")))
+
+    /** Installs the newest daemon release on the host; returns its tag. The daemon then restarts. */
+    suspend fun runDaemonUpdate(): String {
+        // Download + check + swap: past the REST read timeout on a slow host.
+        val updateHttp = http.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .callTimeout(240, TimeUnit.SECONDS)
+            .build()
+        val text = withContext(Dispatchers.IO) {
+            updateHttp.newCall(request("POST", "v1/daemon/update/run", "{}")).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw mapError(response.code, body)
+                body
+            }
+        }
+        return HerdrJson.parseToJsonElement(text).jsonObject["version"]?.jsonPrimitive?.contentOrNull.orEmpty()
     }
 
     private fun String.url(): String =

@@ -122,6 +122,13 @@ interface HerdrSession {
 
     suspend fun runHerdrUpdate(): String
 
+    /** The daemon's release and the newest it can update itself to. */
+    suspend fun daemonUpdateStatus(): dev.herdr.mobile.core.model.DaemonUpdate =
+        dev.herdr.mobile.core.model.DaemonUpdate()
+
+    /** Installs the newest daemon release; the daemon restarts and the link reconnects. */
+    suspend fun runDaemonUpdate(): String = ""
+
     /** Latest cached snapshot, or null before the first sync. */
     val snapshot: SessionSnapshot? get() = state.value.snapshot
 }

@@ -51,5 +51,11 @@ this directory.
    Source: https://github.com/ziglang/zig
    Text: zig/LICENSE.txt
 
+9. Zstandard 1.5.7 (decoder only, terminal stream decompression)
+   Copyright (c) Meta Platforms, Inc. and affiliates
+   License: BSD-3-Clause (the BSD option of BSD OR GPL-2.0)
+   Source: https://github.com/facebook/zstd
+   Text: zstd/LICENSE.txt
+
 Build-only projects listed in libghostty-vt/third-party.json (for example aro)
 are not distributed in this APK and are omitted from these notices.

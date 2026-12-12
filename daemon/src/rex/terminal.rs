@@ -18,6 +18,18 @@
 //! - server → `{"type":"size","cols","rows","owner"}`: the block's real grid
 //!   (the owner's size; `owner` is true when this phone owns it);
 //! - client → `{"type":"history","rows":N}`: re-cut with N history rows.
+//! - with `compress=zstd` in the query, `ready` says `"compression":"zstd"`
+//!   and every binary frame after it (snapshots and live VT) is one flushed
+//!   chunk of a single zstd stream per connection. Context carries across
+//!   frames: a TUI redraw costs a few bytes once its screen has been sent.
+//!   A one-byte binary frame is raw (a compressed chunk never is one byte).
+//! - with `images=webp` too, images visible in a snapshot travel beside it:
+//!   the snapshot keeps their placements with zeroed pixels, then
+//!   `{"type":"images","items":[{"id","hash","width","height"}]}` lists them.
+//!   The phone fills cached ones itself and asks for the rest with
+//!   `{"type":"images_want","hashes":[...]}`; each comes back as
+//!   `{"type":"image","hash","id","width","height","bytes":N}` and one WebP
+//!   frame. The phone restores pixels with a Kitty root-frame edit.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,20 +45,79 @@ use tracing::{debug, info, warn};
 use super::conn::{RexConn, RexEvent};
 use super::data::{ApcSplitter, DataStream, Piece};
 use super::RexBackend;
-use crate::ghostty::{GhosttyError, Terminal};
+use crate::ghostty::{GhosttyError, ScreenImage, Terminal};
 
-/// Default history rows in the first snapshot: enough to scroll back a few
-/// screens locally, small enough for a phone link (~15-40 KB typical).
-pub const DEFAULT_HISTORY_ROWS: usize = 1_000;
+/// Default history rows in the first snapshot: a few screens of local
+/// scroll; scrolling past them asks for more (the app's history ladder).
+pub const DEFAULT_HISTORY_ROWS: usize = 150;
 /// Pieces queued for the phone before the bridge stops queueing and re-cuts.
 const PHONE_QUEUE: usize = 512;
-/// Kitty image storage of the mirror, per screen (primary and alternate), so
-/// of every snapshot cut for a phone. The newest images that fit are kept.
-/// An agent that draws images left 18.4 MB of them in a pane whose text was
-/// 54 KB, and every attach sent all of it; 2 MiB per screen still cut 4.7 MB.
-pub const PHONE_IMAGE_BUDGET: u64 = 1 << 20;
+/// Kitty image storage of the mirror, per screen: Rex's own cap, so the
+/// mirror drops nothing a snapshot to the phone might need. Restoring under
+/// a smaller budget keeps the newest images, placed or not (measured), and
+/// lost images still on screen.
+pub const MIRROR_IMAGE_LIMIT: u64 = 64 << 20;
+/// Most image bytes one phone snapshot carries. Only images still placed in
+/// the kept rows go (an OMP pane held 18.4 MB of images, nearly all of them
+/// no longer on screen, beside 54 KB of text).
+pub const PHONE_IMAGE_CAP: u64 = 8 << 20;
 /// The largest attach snapshot we accept from Rex (its own cap is 64 MiB).
 const MAX_SNAPSHOT: usize = 80 << 20;
+
+/// Queued live output merged into one frame, at most (never waited for).
+const COALESCE_MAX: usize = 128 << 10;
+/// zstd level for the phone stream. Measured on live Rex panes: level 3 cut
+/// a codex answer to 12% (per-frame zlib: 49%), a shell session to 8.6%, at
+/// 0.6 ms for the worst frame; higher levels gain ~1 point at 3x the CPU.
+const ZSTD_LEVEL: i32 = 3;
+/// WebP quality for images sent beside a snapshot. Measured on 800x450
+/// images: a photo went from 755 KB (zstd of its pixels) to 14 KB, a UI
+/// screenshot from 54 KB to 14 KB.
+const WEBP_QUALITY: f32 = 80.0;
+/// Most images one `images_want` may ask for.
+const MAX_WANTED: usize = 64;
+
+/// Content key of a lifted image: the phone caches by it across sessions.
+fn image_hash(image: &ScreenImage) -> String {
+    crate::ghostty::rgba_hash(image.width, image.height, &image.rgba)
+}
+
+/// One connection's zstd stream. Each chunk is flushed, so the phone decodes
+/// it completely with the window of the chunks before it.
+struct Compressor {
+    context: zstd::zstd_safe::CCtx<'static>,
+    scratch: Vec<u8>,
+}
+
+impl Compressor {
+    fn new() -> std::io::Result<Self> {
+        let mut context = zstd::zstd_safe::CCtx::create();
+        context.set_parameter(zstd::zstd_safe::CParameter::CompressionLevel(ZSTD_LEVEL)).map_err(zstd_error)?;
+        Ok(Self { context, scratch: vec![0; 64 << 10] })
+    }
+
+    fn chunk(&mut self, data: &[u8]) -> std::io::Result<Vec<u8>> {
+        use zstd::zstd_safe::{zstd_sys::ZSTD_EndDirective, InBuffer, OutBuffer};
+        let mut out = Vec::with_capacity(data.len() / 4 + 64);
+        let mut input = InBuffer::around(data);
+        loop {
+            let mut sink = OutBuffer::around(&mut self.scratch[..]);
+            let remaining = self
+                .context
+                .compress_stream2(&mut sink, &mut input, ZSTD_EndDirective::ZSTD_e_flush)
+                .map_err(zstd_error)?;
+            let written = sink.pos();
+            out.extend_from_slice(&self.scratch[..written]);
+            if remaining == 0 && input.pos() == data.len() {
+                return Ok(out);
+            }
+        }
+    }
+}
+
+fn zstd_error(code: usize) -> std::io::Error {
+    std::io::Error::other(zstd::zstd_safe::get_error_name(code))
+}
 
 enum Out {
     Bytes(Vec<u8>),
@@ -76,6 +147,8 @@ pub async fn bridge(
     rows: u32,
     history: usize,
     snapshot_ok: bool,
+    compress: bool,
+    side_images: bool,
 ) -> Result<()> {
     let (mut sink, mut source) = socket.split();
     let fail = |code: &str, message: String| json!({"type": "error", "code": code, "message": message}).to_string();
@@ -143,7 +216,7 @@ pub async fn bridge(
         .call("session.own_block", json!({"session_id": session_id, "block_ids": [block_id], "mode": "request"}))
         .await;
 
-    info!(%block_id, cols, rows, history, client = ?my_client, "rex terminal bridge started");
+    info!(%block_id, cols, rows, history, compress, client = ?my_client, "rex terminal bridge started");
     let mut data = DataStream::open(backend.socket(), &ticket).await?;
     let nonce = data.welcome.nonce;
 
@@ -185,7 +258,7 @@ pub async fn bridge(
         // Off the runtime threads: an 18 MB snapshot takes a while.
         let attempt = std::mem::take(&mut buffer);
         let (attempt, result) = tokio::task::spawn_blocking(move || {
-            let result = Terminal::decode_with(&attempt, Some(PHONE_IMAGE_BUDGET));
+            let result = Terminal::decode_with(&attempt, Some(MIRROR_IMAGE_LIMIT));
             (attempt, result)
         })
         .await
@@ -215,6 +288,7 @@ pub async fn bridge(
         apply(&mut guard, pieces, None);
     }
 
+    let mut compressor = if compress { Some(Compressor::new().context("zstd stream")?) } else { None };
     let ready = json!({
         "type": "ready",
         "paneId": block_id,
@@ -229,6 +303,7 @@ pub async fn bridge(
         "historyTruncated": false,
         "historyError": null,
         "visibleOk": true,
+        "compression": compressor.as_ref().map(|_| "zstd"),
     });
     sink.send(Message::Text(ready.to_string().into())).await.context("phone closed before ready")?;
 
@@ -271,6 +346,12 @@ pub async fn bridge(
     };
     drop(out_tx);
 
+    // Images the phone asks for, and their WebP encodes (made off the writer
+    // so live output never waits on an encoder).
+    let (want_tx, mut want_rx) = mpsc::unbounded_channel::<Vec<String>>();
+    let (encoded_tx, mut encoded_rx) = mpsc::unbounded_channel::<(Value, Vec<u8>)>();
+    let lift = side_images && compressor.is_some();
+
     // Phone writer: re-cuts on demand, otherwise forwards in order.
     let writer = {
         let shared = shared.clone();
@@ -281,6 +362,8 @@ pub async fn bridge(
             while !shared.lock().unwrap().size_known && tokio::time::Instant::now() < deadline {
                 let _ = tokio::time::timeout_at(deadline, wake.notified()).await;
             }
+            let mut held: Option<Out> = None;
+            let mut lifted: std::collections::HashMap<String, ScreenImage> = std::collections::HashMap::new();
             loop {
                 let pending = shared.lock().unwrap().resync;
                 if let Some(rows) = pending {
@@ -288,7 +371,7 @@ pub async fn bridge(
                     // the stream's end: a `closed` dropped here left the phone
                     // waiting on a pane whose program had exited.
                     let mut closing: Option<String> = None;
-                    while let Ok(out) = out_rx.try_recv() {
+                    while let Some(out) = held.take().or_else(|| out_rx.try_recv().ok()) {
                         if let Out::Text(text) = out {
                             if text.contains("\"closed\"") {
                                 closing = Some(text);
@@ -298,13 +381,13 @@ pub async fn bridge(
                     let started = std::time::Instant::now();
                     let cut = {
                         let mut guard = shared.lock().unwrap();
-                        let snapshot = guard.mirror.encode_trimmed(rows);
+                        let snapshot = guard.mirror.encode_for_phone(rows, PHONE_IMAGE_CAP, lift);
                         guard.resync = None;
                         (snapshot, guard.size, guard.owner.clone())
                     };
                     let (snapshot, (cols, rows_now), owner) = cut;
-                    let (snapshot, kept) = match snapshot {
-                        Ok(snapshot) => snapshot,
+                    let (snapshot, kept, images) = match snapshot {
+                        Ok(cut) => (cut.bytes, cut.history_rows, cut.images),
                         Err(error) => {
                             warn!("rex snapshot cut failed: {error}");
                             break;
@@ -313,13 +396,49 @@ pub async fn bridge(
                     // Size first: the phone sizes its engine and buffers for
                     // the grid before the snapshot that has that grid lands.
                     let size = size_frame(cols, rows_now, owner.as_deref(), my_client.as_deref());
-                    info!(bytes = snapshot.len(), kept, requested = rows, ms = started.elapsed().as_millis() as u64, "rex snapshot cut");
-                    let header = json!({"type": "snapshot", "bytes": snapshot.len(), "historyRows": kept, "requestedRows": rows});
+                    let raw_len = snapshot.len();
+                    let mut hashed: Vec<(String, ScreenImage)> = Vec::new();
+                    let frame = match compressor.take() {
+                        // Off the runtime threads: a snapshot with images runs to megabytes.
+                        Some(mut stream) => {
+                            let Ok((stream, packed, keyed)) = tokio::task::spawn_blocking(move || {
+                                let packed = stream.chunk(&snapshot);
+                                let keyed: Vec<(String, ScreenImage)> = images.into_iter().map(|image| (image_hash(&image), image)).collect();
+                                (stream, packed, keyed)
+                            })
+                            .await
+                            else {
+                                break;
+                            };
+                            hashed = keyed;
+                            compressor = Some(stream);
+                            match packed {
+                                Ok(packed) => packed,
+                                Err(error) => {
+                                    warn!("rex snapshot compression failed: {error}");
+                                    break;
+                                }
+                            }
+                        }
+                        None => snapshot,
+                    };
+                    let header = json!({"type": "snapshot", "bytes": raw_len, "historyRows": kept, "requestedRows": rows});
+                    info!(bytes = raw_len, sent = frame.len(), kept, requested = rows, ms = started.elapsed().as_millis() as u64, "rex snapshot cut");
                     if sink.send(Message::Text(size.into())).await.is_err()
                         || sink.send(Message::Text(header.to_string().into())).await.is_err()
-                        || sink.send(Message::Binary(snapshot.into())).await.is_err()
+                        || sink.send(Message::Binary(frame.into())).await.is_err()
                     {
                         break;
+                    }
+                    lifted = hashed.into_iter().collect();
+                    if !lifted.is_empty() {
+                        let items: Vec<Value> = lifted
+                            .iter()
+                            .map(|(hash, image)| json!({"id": image.id, "hash": hash, "width": image.width, "height": image.height}))
+                            .collect();
+                        if sink.send(Message::Text(json!({"type": "images", "items": items}).to_string().into())).await.is_err() {
+                            break;
+                        }
                     }
                     if let Some(text) = closing {
                         let _ = sink.send(Message::Text(text.into())).await;
@@ -327,19 +446,91 @@ pub async fn bridge(
                     }
                     continue;
                 }
-                tokio::select! {
-                    out = out_rx.recv() => {
-                        let Some(out) = out else { break };
-                        let message = match out {
-                            Out::Bytes(bytes) => Message::Binary(bytes.into()),
-                            Out::Text(text) => Message::Text(text.into()),
-                        };
-                        let closing = matches!(&message, Message::Text(t) if t.as_str().contains("\"closed\""));
-                        if sink.send(message).await.is_err() || closing {
-                            break;
+                let out = match held.take() {
+                    Some(out) => Some(out),
+                    None => tokio::select! {
+                        out = out_rx.recv() => match out {
+                            Some(out) => Some(out),
+                            None => break,
+                        },
+                        _ = wake.notified() => None,
+                        Some(hashes) = want_rx.recv() => {
+                            for hash in hashes.into_iter().take(MAX_WANTED) {
+                                let Some(image) = lifted.remove(&hash) else { continue };
+                                let tx = encoded_tx.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    // The program's own PNG when it is the smaller
+                                    // file (small flat images), else a WebP of it.
+                                    let webp = webp::Encoder::from_rgba(&image.rgba, image.width, image.height).encode(WEBP_QUALITY).to_vec();
+                                    let png = crate::ghostty::original_png(&hash);
+                                    let png_len = png.as_ref().map(|png| png.len());
+                                    let (format, bytes) = match png {
+                                        Some(png) if png.len() <= webp.len() => ("png", png.as_ref().clone()),
+                                        _ => ("webp", webp),
+                                    };
+                                    info!(format, sent = bytes.len(), png = ?png_len, rgba = image.rgba.len(), "rex image encoded");
+                                    let header = json!({
+                                        "type": "image", "hash": hash, "id": image.id, "format": format,
+                                        "width": image.width, "height": image.height, "bytes": bytes.len(),
+                                    });
+                                    let _ = tx.send((header, bytes));
+                                });
+                            }
+                            None
+                        }
+                        Some((header, webp)) = encoded_rx.recv() => {
+                            let Some(stream) = compressor.as_mut() else { continue };
+                            let packed = match stream.chunk(&webp) {
+                                Ok(packed) => packed,
+                                Err(error) => {
+                                    warn!("rex image compression failed: {error}");
+                                    break;
+                                }
+                            };
+                            info!(bytes = webp.len(), "rex image sent");
+                            if sink.send(Message::Text(header.to_string().into())).await.is_err()
+                                || sink.send(Message::Binary(packed.into())).await.is_err()
+                            {
+                                break;
+                            }
+                            None
+                        }
+                    },
+                };
+                let Some(out) = out else { continue };
+                let message = match out {
+                    Out::Bytes(mut bytes) => {
+                        // Merge what is already queued (never wait for more):
+                        // fewer frames, and a better ratio when compressed.
+                        while bytes.len() < COALESCE_MAX && shared.lock().unwrap().resync.is_none() {
+                            match out_rx.try_recv() {
+                                Ok(Out::Bytes(more)) => bytes.extend_from_slice(&more),
+                                Ok(other) => {
+                                    held = Some(other);
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        // A one-byte frame (a keystroke echo) goes raw: a
+                        // compressed chunk is never one byte, and zstd loses
+                        // its match history after a flushed one-byte block
+                        // (measured: the next redraw cost 164 B, not 11 B).
+                        let stream = compressor.as_mut().filter(|_| bytes.len() > 1);
+                        match stream.map(|stream| stream.chunk(&bytes)) {
+                            Some(Ok(packed)) => Message::Binary(packed.into()),
+                            Some(Err(error)) => {
+                                warn!("rex output compression failed: {error}");
+                                break;
+                            }
+                            None => Message::Binary(bytes.into()),
                         }
                     }
-                    _ = wake.notified() => {}
+                    Out::Text(text) => Message::Text(text.into()),
+                };
+                let closing = matches!(&message, Message::Text(t) if t.as_str().contains("\"closed\""));
+                if sink.send(message).await.is_err() || closing {
+                    break;
                 }
             }
             let _ = sink.close().await;
@@ -360,6 +551,14 @@ pub async fn bridge(
         };
         let Ok(value) = serde_json::from_str::<Value>(text.as_str()) else { continue };
         match value.get("type").and_then(Value::as_str).unwrap_or("") {
+            "images_want" => {
+                let hashes: Vec<String> = value
+                    .get("hashes")
+                    .and_then(Value::as_array)
+                    .map(|items| items.iter().filter_map(Value::as_str).take(MAX_WANTED).map(str::to_owned).collect())
+                    .unwrap_or_default();
+                let _ = want_tx.send(hashes);
+            }
             "input.text" => {
                 take_once(&conn, &session_id, &block_id, &mut owned).await;
                 let text = value.get("text").and_then(Value::as_str).unwrap_or("");
@@ -524,5 +723,30 @@ mod tests {
         let pieces = vec![Piece::Output(b"a".to_vec()), Piece::Output(b"b".to_vec())];
         apply(&mut shared, pieces, Some((&tx, None)));
         assert_eq!(shared.resync, Some(8_000), "the second piece found the queue full; the re-cut keeps granted history");
+    }
+
+    #[test]
+    fn every_chunk_decodes_alone_and_later_redraws_cost_little() {
+        let mut stream = Compressor::new().unwrap();
+        let mut decoder = zstd::stream::raw::Decoder::new().unwrap();
+        let mut decode = |packed: &[u8]| {
+            use zstd::stream::raw::{InBuffer, Operation, OutBuffer};
+            let mut out = vec![0u8; 1 << 20];
+            let mut input = InBuffer::around(packed);
+            let mut sink = OutBuffer::around(&mut out[..]);
+            decoder.run(&mut input, &mut sink).unwrap();
+            assert_eq!(input.pos(), packed.len());
+            let n = sink.pos();
+            out.truncate(n);
+            out
+        };
+        let screen: Vec<u8> = (0..40).flat_map(|row| format!("\x1b[{row};1H\x1b[32mrow {row} of a status screen\x1b[0m").into_bytes()).collect();
+        let first = stream.chunk(&screen).unwrap();
+        assert_eq!(decode(&first), screen, "a flushed chunk decodes without the next one");
+        let edit = stream.chunk(b"\x08 \x08").unwrap();
+        assert_eq!(decode(&edit), b"\x08 \x08");
+        let again = stream.chunk(&screen).unwrap();
+        assert_eq!(decode(&again), screen);
+        assert!(again.len() * 10 < first.len(), "a repeated redraw costs {} bytes, the first {}", again.len(), first.len());
     }
 }

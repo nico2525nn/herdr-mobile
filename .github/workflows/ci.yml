@@ -58,7 +58,7 @@ jobs:
       # release ABI filter, or the JNI symbol contract. Build both here.
       - name: Release assembly, lint, and JNI contract
         run: |
-          ./gradlew :app:assembleRelease :terminal-ghostty:assembleDebug :app:lintDebug --console=plain
+          ./gradlew :app:assembleRelease :terminal-ghostty:assembleDebug :core-network:assembleDebug :app:lintDebug --console=plain
           tools/check-jni.sh
           # The default release is arm64-only; build and inspect the 32-bit
           # artifact too (the release convention ships both per-ABI APKs).

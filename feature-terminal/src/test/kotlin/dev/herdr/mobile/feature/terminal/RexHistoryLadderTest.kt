@@ -8,8 +8,10 @@ import org.junit.Test
 class RexHistoryLadderTest {
     @Test
     fun climbsOneRungPerSnapshotAndNeverDoubleRequests() {
-        val ladder = RexHistoryLadder(initial = 1_000)
+        val ladder = RexHistoryLadder(initial = 150)
         assertNull("the first snapshot is still on its way", ladder.next())
+        ladder.received(150)
+        assertEquals(1_000, ladder.next())
         ladder.received(1_000)
         assertEquals(4_000, ladder.next())
         assertNull("one request at a time", ladder.next())

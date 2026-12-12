@@ -318,7 +318,7 @@ private fun TabChips(
         // Menu opens on UP-after-press, not on press: an open popup steals
         // the gesture stream and drag-takeover becomes impossible.
         onLongPressWithoutMove = { tab ->
-            onTabLongPress(workspace.id, tab.id, tab.displayLabel)
+            onTabLongPress(workspace.id, tab.id, tab.displayLabel(workspace.home))
         },
     )
     LaunchedEffect(resetKey) { reorder.resetTo(workspace.tabs) }
@@ -349,7 +349,7 @@ private fun TabChips(
             val harness = tab.harnessNames.joinToString(",").takeIf { it.isNotEmpty() }
             Box(modifier = Modifier.animateItem(placementSpec = railPlacement(reorder.isDragging(tab) { it.id })) then reorder.draggedModifier(tab) { it.id }) {
                 StatusChip(
-                    label = if (harness != null) "${tab.displayLabel} · $harness" else tab.displayLabel,
+                    label = tab.displayLabel(workspace.home).let { name -> if (harness != null) "$name · $harness" else name },
                     status = tab.status,
                     selected = tab.id == state.target?.tabId,
                     modifier = reorder.handleModifier(tab).let { chip ->
@@ -379,7 +379,7 @@ private fun TabChips(
                     // detector instead): without this a dwell falls through
                     // to tap and the UP races the drag-end callback.
                     onLongClick = {},
-                    onMenuAction = { onTabLongPress(workspace.id, tab.id, tab.displayLabel) },
+                    onMenuAction = { onTabLongPress(workspace.id, tab.id, tab.displayLabel(workspace.home)) },
                     unselectedContainer = Color.Transparent,
                     selectedContainer = Color.Transparent,
                 )

@@ -316,7 +316,7 @@ internal fun TerminalSurface(
         }
     }
     // Rex: scrolling to the top of the local history asks the daemon for a
-    // bigger snapshot (2k -> 8k -> 32k rows -> everything); it replaces the
+    // bigger snapshot (1k -> 4k -> 16k rows -> everything); it replaces the
     // terminal at the live position, keeping the viewport's distance from
     // the bottom.
     LaunchedEffect(controller, backend) {

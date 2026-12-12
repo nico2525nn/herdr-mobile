@@ -171,6 +171,8 @@ class TerminalSocket(
      * restore; the pane then keeps whatever grid the phone last set.
      */
     private val restore: Pair<Int, Int>? = null,
+    /** Rex: cache and decoder for images sent beside snapshots; null opts out. */
+    private val images: RexImageSource? = null,
 ) : TerminalConnection {
     override val backendMode: BackendMode get() = endpoint.backendMode
 
@@ -236,6 +238,14 @@ class TerminalSocket(
                 // stream a Rex pane to one that does not say so.
                 put("prelude", "snapshot")
                 put("history", historyRows.toString())
+                // One zstd stream per connection (docs/rex-backend-design.md,
+                // compression); the daemon confirms it in `ready`.
+                if (ZstdStream.available) {
+                    put("compress", "zstd")
+                    // Visible images travel beside the snapshot as WebP and are
+                    // cached a day (the snapshot keeps them blank in place).
+                    if (images != null) put("images", "webp")
+                }
             }
         }
         val request = Request.Builder()
@@ -522,25 +532,92 @@ class TerminalSocket(
 
     public companion object {
         /** Rex: history rows in the first snapshot (tens of KB on a phone link). */
-        public const val DEFAULT_REX_HISTORY_ROWS: Int = 1_000
+        public const val DEFAULT_REX_HISTORY_ROWS: Int = 150
     }
 
     private inner class Listener : WebSocketListener() {
+        /** This connection's decoder; frames are compressed once `ready` says so. */
+        private val zstd: ZstdStream? = if (endpoint.backendMode == BackendMode.REX) ZstdStream.open() else null
+        private var compressed = false
+        private var pendingImage: RexImage? = null
+
+        /** Images of the newest snapshot that still need pixels, by hash. */
+        @Volatile private var unfilled: Map<String, RexImage> = emptyMap()
+        private val snapshotEpoch = java.util.concurrent.atomic.AtomicInteger()
+        private val imageLane = kotlinx.coroutines.Dispatchers.Default.limitedParallelism(1)
+
         override fun onOpen(webSocket: WebSocket, response: Response) {
             open.set(true)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             val snapshot = pendingSnapshot
-            if (snapshot != null) {
-                pendingSnapshot = null
-                emit(TerminalInbound.Snapshot(bytes.toByteArray(), snapshot.historyRows))
+            pendingSnapshot = null
+            val image = pendingImage
+            pendingImage = null
+            // One byte is a raw keystroke echo: a compressed chunk never is.
+            val data = if (compressed && bytes.size > 1) {
+                zstd?.decode(bytes.toByteArray(), snapshot?.bytes ?: 0) ?: run {
+                    // A corrupt stream cannot resync: drop the connection and
+                    // let the controller reattach (a fresh stream and snapshot).
+                    webSocket.cancel()
+                    return
+                }
+            } else {
+                bytes.toByteArray()
+            }
+            if (image != null) {
+                receiveImage(image, data)
                 return
             }
-            emit(TerminalInbound.Bytes(bytes.toByteArray()))
+            if (snapshot != null) {
+                snapshotEpoch.incrementAndGet()
+                unfilled = emptyMap()
+                emit(TerminalInbound.Snapshot(data, snapshot.historyRows))
+                return
+            }
+            emit(TerminalInbound.Bytes(data))
+        }
+
+        /** Fills cached images now and asks the daemon for the rest. */
+        private fun offerImages(webSocket: WebSocket, items: List<RexImage>) {
+            val source = images ?: return
+            val epoch = snapshotEpoch.get()
+            unfilled = items.associateBy { it.hash }
+            scope.launch(imageLane) {
+                val missing = items.filter { item ->
+                    val webp = source.cached(item.hash) ?: return@filter true
+                    fill(source, item, webp, epoch)
+                    false
+                }
+                if (missing.isNotEmpty() && epoch == snapshotEpoch.get()) {
+                    val hashes = missing.joinToString(",") { "\"${it.hash}\"" }
+                    webSocket.send("""{"type":"images_want","hashes":[$hashes]}""")
+                }
+            }
+        }
+
+        private fun receiveImage(image: RexImage, webp: ByteArray) {
+            val source = images ?: return
+            scope.launch(imageLane) {
+                source.save(image.hash, webp)
+                // The newest snapshot's entry: a re-cut may give the same pixels another id.
+                val item = unfilled[image.hash] ?: return@launch
+                fill(source, item, webp, snapshotEpoch.get())
+            }
+        }
+
+        private fun fill(source: RexImageSource, item: RexImage, webp: ByteArray, epoch: Int) {
+            val rgba = source.decode(webp, item.width, item.height) ?: return
+            val bytes = rexImageFill(item.id, item.width, item.height, rgba)
+            // A newer snapshot replaced the terminal: its own list fills it.
+            if (epoch != snapshotEpoch.get()) return
+            unfilled = unfilled - item.hash
+            emit(TerminalInbound.Bytes(bytes))
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (zstd != null && !compressed && isZstdReady(text)) compressed = true
             if (endpoint.backendMode == BackendMode.REX) {
                 when (val record = parseRexRecord(text)) {
                     is RexRecord.SnapshotHeader -> {
@@ -549,6 +626,14 @@ class TerminalSocket(
                     }
                     is RexRecord.Size -> {
                         emit(TerminalInbound.RemoteSize(record.cols, record.rows, record.owner))
+                        return
+                    }
+                    is RexRecord.Images -> {
+                        offerImages(webSocket, record.items.filter { item -> item.hash.all { it in '0'..'9' || it in 'a'..'f' } })
+                        return
+                    }
+                    is RexRecord.ImageHeader -> {
+                        pendingImage = record.image
                         return
                     }
                     null -> Unit
@@ -572,6 +657,7 @@ class TerminalSocket(
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             open.set(false)
+            zstd?.close()
             if (_state.value is TerminalAttachmentState.Attaching ||
                 _state.value is TerminalAttachmentState.Attached
             ) {
@@ -582,6 +668,7 @@ class TerminalSocket(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             open.set(false)
+            zstd?.close()
             val message = t.message ?: response?.message.orEmpty()
             if (_state.value is TerminalAttachmentState.Attaching) {
                 _state.value = TerminalAttachmentState.Failed("connect_failed", message)

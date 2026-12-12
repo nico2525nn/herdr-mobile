@@ -6,6 +6,8 @@ import dev.herdr.mobile.core.model.BackendMode
 import dev.herdr.mobile.core.model.HostProfile
 import dev.herdr.mobile.core.model.TransportMode
 import dev.herdr.mobile.core.network.DaemonEndpointProvider
+import dev.herdr.mobile.core.network.DiskRexImageCache
+import java.io.File
 import dev.herdr.mobile.core.network.HerdrClient
 import dev.herdr.mobile.core.network.networkAvailable
 import dev.herdr.mobile.notifications.HerdrNotifications
@@ -134,6 +136,7 @@ class AppContainer(context: Context) {
         client = HerdrClient(
             endpointProvider = SwitchingProvider(providerFlow),
             externalScope = scope,
+            rexImages = DiskRexImageCache(File(appContext.cacheDir, "rex-images")),
         )
         // The first provider is built by the settings collector below once the
         // DataStore load lands — never synchronously here. Reading .value in
