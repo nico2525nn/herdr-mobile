@@ -86,3 +86,16 @@ internal fun wheelStrideSample(shiftRows: Int, notches: Int): Int? {
     val stride = (kotlin.math.abs(shiftRows).toFloat() / kotlin.math.abs(notches)).let { kotlin.math.round(it).toInt() }
     return stride.takeIf { it in 1..10 }
 }
+
+/**
+ * The least rows one notch can move the program, from a frame mid-gesture:
+ * the shift over every notch sent so far. Notches still in flight only make
+ * the true stride larger, so this never overshoots it.
+ */
+internal fun wheelStrideLowerBound(shiftRows: Int, notchesSent: Int): Int? {
+    if (notchesSent == 0 || shiftRows == 0) return null
+    if ((shiftRows > 0) != (notchesSent > 0)) return null
+    val shift = kotlin.math.abs(shiftRows)
+    val sent = kotlin.math.abs(notchesSent)
+    return ((shift + sent - 1) / sent).takeIf { it in 1..10 }
+}

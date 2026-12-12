@@ -12,7 +12,12 @@ pane.
 
 - **Never touch the user's live Rex server** (`rex.service`, the socket under
   `$XDG_RUNTIME_DIR/rex`). Test against a private `rex server run
-  --restore=false` with temp HOME/XDG dirs and pass `--rex-socket`.
+  --restore=false` with temp HOME/XDG dirs and pass `--rex-socket`. When the
+  user allows testing on their live Rex panes, point the device at a
+  Rex-only daemon (`--backend rex --herdr-socket /nonexistent/h.sock
+  --core-socket /nonexistent/c.sock`, its own port), never at the service
+  daemon on :8765: a settings write that loses a race leaves the debug app on
+  TUI, and on :8765 that is the live Herdr session.
 - **Never touch the user's live Herdr session.** Tests create workspaces with
   `{"focus": false}` and close them. Use `tools/ci.sh`, never `tools/smoke.sh`
   directly against the default daemon.

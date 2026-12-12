@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.8.0-beta.5 — 2026-12-12
+
+Rex scrolling, measured on live Codex and OpenCode panes (560 px and 280 px
+drags on the API 37 AVD).
+
+- A wheel notch has no length; the program decides how many rows it moves
+  (Codex 1, Pi 2, OpenCode 3). Program-owned panes now send one notch per row
+  of finger, as a desktop terminal does for a trackpad, and correct from what
+  the program did: a frame mid-gesture bounds the stride from below (notches
+  in flight only make it larger), so a larger stride applies within one round
+  trip; a settled gesture gives the exact stride and replaces it up or down,
+  so a changed program is followed after one scroll. A gesture whose last
+  notches moved nothing hit the end and may only raise it. Strides are kept
+  per agent (a pane that switches agents switches stride) and saved.
+- The rows a gesture ends with are rounded to the nearest notch instead of
+  dropped: OpenCode (three rows per notch) landed two rows short.
+- Measured with no saved stride: Codex 280/280 px on the first drag and every
+  drag after; OpenCode 315 px for 280 px (one row over, the nearest multiple
+  of three) from the first drag. beta.3 needed several scrolls, and its
+  pause-and-calibrate step is gone.
+- AGENTS.md: device tests on live Rex panes go through a Rex-only daemon. A
+  debug app whose Rex setting had not landed before a restart reached the
+  live Herdr session through the service daemon (two attaches to one shell
+  pane, two ESC keys, released and restored).
+- Verified: `./gradlew test`; connected feature-terminal 20 / terminal-ghostty
+  7 (0 failures); `tools/ci.sh` all passed with the live session unchanged.
+
 ## 2.8.0-beta.4 — 2026-12-12
 
 - Home title switches the backend: tap "Herdr", "Herdr Core" or "Rex" (the
