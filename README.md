@@ -8,8 +8,8 @@ coding agents, tmux sessions and tabs — from a phone.
 Herdr on Linux is the single source of truth. This app never reimplements session state:
 it shows state, opens a terminal stream only on demand, and sends input back.
 
-**Latest release:** [v2.6.0](https://github.com/nico2525nn/herdr-mobile/releases/tag/v2.6.0) —
-UI redesign with Material3 Expressive and the Herdr palette.
+**Latest release:** [v3.0.0](https://github.com/nico2525nn/herdr-mobile/releases/tag/v3.0.0) —
+Rex backend (beta), compressed terminal streams, in-app daemon update.
 
 ## Screenshots
 
@@ -21,6 +21,15 @@ Light, Dark and Midnight are supported; Dynamic color can be enabled in
 Settings. With Dynamic color off, the app keeps a single lavender accent
 outside the terminal, and the Terminal chrome follows the selected terminal
 scheme.
+
+## Data use
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/traffic-dark.svg">
+  <img src="docs/images/traffic-light.svg" width="680" alt="Bytes received for the same terminal output over SSH: Herdr Mobile 3.0 needs 10-19% of plain SSH">
+</picture>
+
+A terminal stream opens only for the pane on screen, so real use costs less still.
 
 ## Highlights
 
@@ -163,8 +172,7 @@ Full checklist (tag before build, checksum, installer, `gh release create`):
 
 ## Status
 
-v2.6.0 is the current stable release. It is a UI/theme release: Material3 1.5.0,
-AGP 9.5.1's built-in Kotlin, the Herdr palette and M3 Expressive. The terminal
-protocol, IME, scroll and connection behavior are unchanged from v2.5.x. See
-[CHANGELOG.md](CHANGELOG.md). The English-UI design screenshots are in
+v3.0.0 is the current stable release: the Rex backend (beta), zstd-compressed
+Rex streams with on-screen images sent as WebP and cached for a day, and
+daemon updates from Settings. See [CHANGELOG.md](CHANGELOG.md). The English-UI design screenshots are in
 [docs/images/ui-redesign/after](docs/images/ui-redesign/after).
