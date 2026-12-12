@@ -36,9 +36,10 @@ done
 
 # core-network's zstd decoder (ZstdStream.kt).
 ZSRC="$ROOT/core-network/src/main/kotlin/dev/herdr/mobile/core/network/ZstdStream.kt"
-ZDIR="$ROOT/core-network/build/intermediates/library_jni/debug/copyDebugJniLibsProjectOnly/jni"
-mapfile -t ZLIBS < <(printf '%s\n' "$ZDIR"/*/libherdr_zstd.so)
-[[ ${#ZLIBS[@]} -gt 0 ]] || { echo "check-jni: no libherdr_zstd.so under $ZDIR (build :core-network first)" >&2; exit 1; }
+# AGP's intermediate layout differs between builds; take one library per ABI.
+mapfile -t ZLIBS < <(find "$ROOT/core-network/build/intermediates" -path '*/stripped*' -prune -o -name libherdr_zstd.so -print 2>/dev/null |
+  awk -F/ '!seen[$(NF-1)]++')
+[[ ${#ZLIBS[@]} -gt 0 && -n "${ZLIBS[0]}" ]] || { echo "check-jni: no libherdr_zstd.so under core-network/build (build :core-network first)" >&2; exit 1; }
 mapfile -t ZNAMES < <(grep -oE 'external fun [A-Za-z0-9_]+' "$ZSRC" | awk '{print $3}' | sort -u)
 for so in "${ZLIBS[@]}"; do
   abi="$(basename "$(dirname "$so")")"
