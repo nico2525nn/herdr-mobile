@@ -58,14 +58,6 @@ internal fun TerminalSurface(
     onRetry: () -> Unit,
     onBack: () -> Unit,
     onBackendState: (BackendState) -> Unit,
-    linkRowVisible: Boolean,
-    captureEpoch: Long,
-    onFrameCaptured: (
-        epoch: Long,
-        backend: ConnectionTerminalBackend,
-        target: TerminalTarget?,
-        bitmap: android.graphics.Bitmap?,
-    ) -> Unit,
     keyboardShowRequest: Int,
     keyboardShowHandled: Int,
     onKeyboardShowHandled: (Int) -> Unit,
@@ -127,7 +119,7 @@ internal fun TerminalSurface(
 
     // A retry budget exhausted while the link is up is a content-level
     // failure: replace the terminal with the compact block. While the link is
-    // down, keep the frozen frame; the strip is the status.
+    // down, keep the last screen; the link pill is the status.
     if (connected) when (val message = state.statusMessage) {
         is dev.herdr.mobile.core.designsystem.UiMessage.AttachFailed -> {
             TerminalErrorBody(
@@ -187,28 +179,6 @@ internal fun TerminalSurface(
                 viewModel.resizeBackend(cols, rows)
             },
             onBell = { bellCount++ },
-        )
-    }
-
-    // While the status row is visible, keep the live view untouched and show
-    // a frozen copy of its full frame below the row. This preserves both the
-    // top and the bottom of the terminal (including a prompt at the bottom)
-    // without resizing the PTY.
-    LaunchedEffect(linkRowVisible, controller, captureEpoch) {
-        if (!linkRowVisible) {
-            onFrameCaptured(captureEpoch, backend, state.target, null)
-            return@LaunchedEffect
-        }
-        // Bind the frame to the view that produced it, not to whatever the
-        // screen's state happens to be when the 80ms callback lands.
-        val ownerTarget = state.target
-        val ownerBackend = backend
-        delay(80)
-        onFrameCaptured(
-            captureEpoch,
-            ownerBackend,
-            ownerTarget,
-            controller.view.captureFrameWithCursor(),
         )
     }
 

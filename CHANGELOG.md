@@ -1,5 +1,62 @@
 # Changelog
 
+## 3.0.1 — 2026-12-14
+
+versionCode 113.
+
+
+- Link trouble shows as a pill floating over the top of the terminal, in
+  place of the row under the tabs and its frozen, squashed copy of the
+  screen: the terminal keeps its size and its last screen, so nothing
+  reflows while the link is down. The pill reads "No response", "Reconnecting",
+  "Connecting", "Refreshing", "Resyncing" or "Link down" with a running count
+  (tenths for ten seconds, then seconds, then minutes), turns into "Back" with
+  a check for 0.9 s when the link answers, then leaves. The edge glow stays.
+- A pane that stops answering now says so. Before, a link that stalled
+  without closing showed nothing until OkHttp's 25 s ping or the 90 s
+  watchdog.
+- No idle traffic: a wait starts only when the phone sends something; if
+  nothing arrives within 200 ms the app sends one `ping`, and only a wait
+  still open at 500 ms counts as a stall (a key the program never echoes is
+  answered by the pong). Daemons say `"ping":true` in `ready` and answer on
+  the Herdr, Herdr Core and Rex bridges; older daemons are never probed.
+- Verified on the AVD against a private Rex server with the daemon paused
+  (`kill -STOP`): the pill counted 1.5 s, showed "Back" on resume with the
+  typed key delivered, then left; normal typing and typing with `stty -echo`
+  showed nothing. `tools/check.sh`; connected Terminal 20 (0 failures);
+  `tools/ci.sh` passed with the live session unchanged (its reconnect check
+  now looks for the pill and no longer for a frozen frame).
+- Cleanup:
+  - The phone's Rex image fills (snapshot epoch, sequence boundary, ids the
+    program replaced) moved out of `TerminalSocket` into `RexImageFills`,
+    now with tests of their ordering.
+  - Herdr and Herdr Core streams no longer run every received byte through
+    the VT boundary scanner; only connections that asked for side images do.
+  - Image hashes are checked once, when the record is parsed.
+  - The Rex bridge takes its query as one `Attach` value. The snapshot cut
+    and the side-image encode are now functions of their own instead of
+    living inside the writer loop.
+  - Semantic events are built with struct update syntax instead of nine
+    positional arguments.
+  - Removed code nothing used:
+    - the frozen-frame bitmap capture and its test hooks;
+    - `GhosttyTerminalView.sendKey`;
+    - the deep-link save/restore in `MainActivity`, which nothing read back;
+    - three secret setters in `SettingsViewModel`, superseded by
+      `saveProfileWithSecrets`;
+    - the `boldIsBright` setting, which was stored but never applied or
+      shown;
+    - the `UiCopy` seam, which had one implementation and no override;
+    - `gridFor`, `tintFor`, `shortLabel` and `terminalError`.
+  - Fixed the Kotlin compiler warnings, except two deprecated Android calls
+    in `GhosttyTerminalView` (dirty-rect `invalidate`, `Magnifier(View)`)
+    and the Compose test rule in androidTest.
+  - The daemon is clippy-clean, and `tools/check.sh` now fails on clippy
+    warnings.
+- Verified: `tools/check.sh` (with clippy); connected Terminal 20, Home 5,
+  Settings 3, terminal-ghostty 6 (0 failures); `tools/rex-smoke.sh` 10/10;
+  `tools/ci.sh` passed with the live session unchanged.
+
 ## 3.0.0 — 2026-12-12
 
 Same source as 3.0.0-rc.1 (versionCode 112), plus the README traffic chart:

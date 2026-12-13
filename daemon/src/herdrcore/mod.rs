@@ -462,8 +462,7 @@ impl CoreClient {
         let workspace = terminals
             .iter()
             .find(|t| tab_id_of(t).as_deref() == Some(tab_id))
-            .map(|t| workspace_id_of(t))
-            .flatten()
+            .and_then(workspace_id_of)
             .context("tab has no workspace label")?;
         let scoped: Vec<Value> = terminals
             .iter()
@@ -856,7 +855,7 @@ pub(crate) fn tab_id_of(terminal: &Value) -> Option<String> {
                 format!(
                     "where:{}:{}",
                     escape_where_component(&space),
-                    escape_where_component(&value),
+                    escape_where_component(value),
                 )
             })
         })

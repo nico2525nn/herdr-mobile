@@ -159,40 +159,19 @@ def green(path):
                 n += 1
     return n >= 15
 
-def cursor(path):
-    # The cursor cell is a solid block: a glyph never fills an 8x8 rectangle.
-    # Accept any bright neutral (theme cursor or white): the shape is the signal.
-    im = Image.open(path).convert("RGB")
-    w, h = im.size
-    for y in range(int(h * 0.55), int(h * 0.92) - 8, 2):
-        for x in range(0, w - 8, 1):
-            solid = True
-            for yy in range(0, 8, 2):
-                for xx in range(0, 8, 2):
-                    r, g, b = im.getpixel((x + xx, y + yy))
-                    if not (r >= 170 and g >= 180 and b >= 180):
-                        solid = False
-                        break
-                if not solid:
-                    break
-            if solid:
-                return True
-    return False
-
 cmd, args = sys.argv[1], sys.argv[2:]
 if cmd == "diff":
     print(diff(*args))
 elif cmd == "ink":
     print(ink(*args))
 else:
-    raise SystemExit(0 if {"rails": rails, "green": green, "cursor": cursor}[cmd](*args) else 1)
+    raise SystemExit(0 if {"rails": rails, "green": green}[cmd](*args) else 1)
 IMGPY
 img() { python3 "$WORKDIR/img.py" "$@"; }
 
 shot() { adb_ exec-out screencap -p > "$1"; }
 changed() { img diff "$1" "$2"; }
 green_prompt() { img green "$1"; }
-cursor_block() { img cursor "$1"; }
 
 # A settled screen: two captures ~0.3s apart that differ by less than a
 # cursor blink plus anti-aliasing. With BASE, the screen must also have moved
@@ -597,43 +576,38 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   fi
 
   kill "$PRIVATE_DAEMON_PID" 2>/dev/null || true
-  # The dump doubles as the wait: the row is up once it lists "Reconnecting",
-  # and the frozen frame is captured 80ms after the row appears.
+  # The dump doubles as the wait: the pill is up once it lists "Reconnecting".
+  # The terminal underneath stays live and keeps its size.
   if wait_for 12 ui_has "Reconnecting"; then
     ROW_SEEN=1
   else
     ROW_SEEN=0
   fi
-  shot "$WORKDIR/reconnect-frozen.png"
-  if green_prompt "$WORKDIR/reconnect-frozen.png"; then
-    pass "bottom prompt and cursor survive the reconnect row"
+  shot "$WORKDIR/reconnect-down.png"
+  if green_prompt "$WORKDIR/reconnect-down.png"; then
+    pass "bottom prompt survives the outage"
   else
-    fail "bottom prompt disappeared behind the reconnect row"
-  fi
-  if cursor_block "$WORKDIR/reconnect-frozen.png"; then
-    pass "cursor cell is painted into the frozen frame"
-  else
-    fail "frozen frame caught the cursor blink-off phase"
+    fail "bottom prompt disappeared during the outage"
   fi
   if (( ROW_SEEN )); then
-    pass "reconnect row is visible under the tabs"
+    pass "reconnect pill is visible"
   else
-    fail "reconnect row is missing under the tabs"
+    fail "reconnect pill is missing"
   fi
   if adb_ logcat -d -s HerdrGrid 2>/dev/null | grep -q "resize"; then
-    fail "terminal grid resized while the reconnect row was visible"
+    fail "terminal grid resized while the reconnect pill was visible"
   else
-    pass "terminal grid stayed fixed while the reconnect row was visible"
+    pass "terminal grid stayed fixed while the reconnect pill was visible"
   fi
 
-  # A tab switch during the outage must discard the old pane's frozen frame.
+  # A tab switch during the outage must not keep showing the old pane.
   if [[ -n "$TWO_BOUNDS" ]]; then
     adb_ shell input tap $TWO_BOUNDS
-    settle_switch "$WORKDIR/reconnect-other-tab.png" 12 "$WORKDIR/reconnect-frozen.png" 20000 0 999999999 || true
+    settle_switch "$WORKDIR/reconnect-other-tab.png" 12 "$WORKDIR/reconnect-down.png" 20000 0 999999999 || true
     if green_prompt "$WORKDIR/reconnect-other-tab.png"; then
-      fail "frozen frame leaked across the tab switch"
+      fail "the old pane stayed on screen across the tab switch"
     else
-      pass "tab switch discards the previous pane's frozen frame"
+      pass "tab switch during the outage leaves the old pane"
     fi
     tab_tap "$ONE_BOUNDS" 1
   else

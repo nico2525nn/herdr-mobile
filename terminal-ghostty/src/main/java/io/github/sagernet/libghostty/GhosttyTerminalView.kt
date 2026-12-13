@@ -971,16 +971,6 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         sendToSession(text.toString().toByteArray(Charsets.UTF_8), GhosttyTerminalSession::sendTypedInput)
     }
 
-    public fun sendKey(keyCode: Int) {
-        val meta = extraKeysState?.currentMetaState() ?: 0
-        val bytes = session?.withTerminal { handle ->
-            encodeKeyTap(handle, keyCode, meta, 0, null)
-        } ?: return
-        if (bytes == null || bytes.isEmpty()) return
-        if (meta != 0) extraKeysState?.consumeModifiers()
-        sendToSession(bytes, GhosttyTerminalSession::sendRawInput)
-    }
-
     private fun encodeKeyTap(
         handle: Long,
         keyCode: Int,
@@ -1246,33 +1236,11 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     }
 
     /**
-     * Snapshot the currently visible frame with the cursor forced on. The
-     * reconnect overlay freezes this bitmap; capturing during the blink-off
-     * phase would otherwise hide the cursor for the whole outage.
-     */
-    public fun captureFrameWithCursor(): android.graphics.Bitmap? {
-        if (width <= 0 || height <= 0) return null
-        val wasBlinkOn = blinkPhaseOn
-        blinkPhaseOn = true
-        return try {
-            val frame = android.graphics.Bitmap.createBitmap(
-                width,
-                height,
-                android.graphics.Bitmap.Config.ARGB_8888,
-            )
-            draw(android.graphics.Canvas(frame))
-            frame
-        } finally {
-            blinkPhaseOn = wasBlinkOn
-        }
-    }
-
-    /**
      * Records the current frame (cursor shown) as a [android.graphics.Picture]
-     * for a transition overlay. Unlike [captureFrameWithCursor] nothing is
-     * rasterised or copied: the picture references the grid bitmap, which
-     * stops changing once the session is detached, so it costs a few draw
-     * ops instead of a full-screen allocation and blit on the tap frame.
+     * for a transition overlay. Nothing is rasterised or copied: the picture
+     * references the grid bitmap, which stops changing once the session is
+     * detached, so it costs a few draw ops instead of a full-screen
+     * allocation and blit on the tap frame.
      * Only valid while this view's grid bitmap is not rendered into again.
      */
     public fun captureFramePicture(): android.graphics.Picture? {
@@ -1287,19 +1255,6 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         } finally {
             blinkPhaseOn = wasBlinkOn
         }
-    }
-
-    internal fun setBlinkPhaseForTest(on: Boolean) {
-        blinkPhaseOn = on
-    }
-
-    internal fun setBlinkScheduledForTest(on: Boolean) {
-        blinkScheduled = on
-    }
-
-    internal fun cursorCellForTest(): IntArray? {
-        if (cursorX < 0 || cursorY < 0 || cellWidth <= 0f || cellHeight <= 0) return null
-        return intArrayOf(cursorX, cursorY, cellWidth.toInt(), cellHeight)
     }
 
     private fun renderFrame() {

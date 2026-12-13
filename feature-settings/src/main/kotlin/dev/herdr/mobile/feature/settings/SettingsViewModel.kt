@@ -98,7 +98,6 @@ class SettingsViewModel(
     fun setFontSize(sp: Int) = edit { it.copy(terminalFontSizeSp = sp.coerceIn(8, 24)) }
     fun setLineHeight(height: Float) = edit { it.copy(terminalLineHeight = height.coerceIn(1.0f, 2.0f)) }
     fun setCursorStyle(style: CursorStyle) = edit { it.copy(cursorStyle = style) }
-    fun setBoldIsBright(enabled: Boolean) = edit { it.copy(boldIsBright = enabled) }
 
     fun setTransportMode(mode: TransportMode) = edit { it.copy(transportMode = mode) }
     fun setBackendMode(mode: BackendMode) = editProfile { it.withActiveBackendMode(mode) }
@@ -248,88 +247,6 @@ class SettingsViewModel(
                 newPassword?.let { runCatching { repository.deleteSshPassword(it) } }
                 newToken?.let { runCatching { repository.deleteBearerToken(it) } }
                 newKey?.let { runCatching { repository.deletePrivateKey(it) } }
-                _ui.value = _ui.value.copy(error = saveFailed(failure))
-            }
-            }
-        }
-    }
-
-    fun importPrivateKey(profileId: String, pem: String, label: String) {
-        viewModelScope.launch {
-            repository.withProfileLock {
-            val current = repository.settings.value.hostProfiles.firstOrNull { it.id == profileId }
-            val oldAlias = current?.privateKeyAlias
-            var newAlias: String? = null
-            runCatching {
-                val base = current ?: error("No such profile: $profileId")
-                newAlias = repository.storePrivateKey(null, pem, label)
-                repository.updateProfile(base.copy(privateKeyAlias = newAlias, privateKeyLabel = label))
-            }.onSuccess {
-                if (oldAlias != null && oldAlias != newAlias) {
-                    runCatching { repository.deletePrivateKey(oldAlias) }
-                }
-                clearSaveError()
-            }.onFailure { failure ->
-                newAlias?.let { runCatching { repository.deletePrivateKey(it) } }
-                _ui.value = _ui.value.copy(error = saveFailed(failure))
-            }
-            }
-        }
-    }
-
-    fun saveBearerToken(profileId: String, token: String) {
-        viewModelScope.launch {
-            repository.withProfileLock {
-            val current = repository.settings.value.hostProfiles.firstOrNull { it.id == profileId }
-            val oldAlias = current?.bearerTokenAlias
-            var newAlias: String? = null
-            runCatching {
-                val base = current ?: error("No such profile: $profileId")
-                if (token.isBlank()) {
-                    repository.updateProfile(base.copy(bearerTokenAlias = null))
-                } else {
-                    newAlias = repository.storeBearerToken(null, token)
-                    repository.updateProfile(base.copy(bearerTokenAlias = newAlias))
-                }
-            }.onSuccess {
-                if (oldAlias != null && oldAlias != newAlias) {
-                    runCatching { repository.deleteBearerToken(oldAlias) }
-                }
-                clearSaveError()
-            }.onFailure { failure ->
-                newAlias?.let { runCatching { repository.deleteBearerToken(it) } }
-                _ui.value = _ui.value.copy(error = saveFailed(failure))
-            }
-            }
-        }
-    }
-
-    /**
-     * Blank [password] clears the stored password; otherwise it replaces it. Either way the
-     * profile's [passwordAlias] tracks the keystore entry, so key auth alone is used when no
-     * password is stored.
-     */
-    fun saveSshPassword(profileId: String, password: String) {
-        viewModelScope.launch {
-            repository.withProfileLock {
-            val current = repository.settings.value.hostProfiles.firstOrNull { it.id == profileId }
-            val oldAlias = current?.passwordAlias
-            var newAlias: String? = null
-            runCatching {
-                val base = current ?: error("No such profile: $profileId")
-                if (password.isBlank()) {
-                    repository.updateProfile(base.copy(passwordAlias = null))
-                } else {
-                    newAlias = repository.storeSshPassword(null, password)
-                    repository.updateProfile(base.copy(passwordAlias = newAlias))
-                }
-            }.onSuccess {
-                if (oldAlias != null && oldAlias != newAlias) {
-                    runCatching { repository.deleteSshPassword(oldAlias) }
-                }
-                clearSaveError()
-            }.onFailure { failure ->
-                newAlias?.let { runCatching { repository.deleteSshPassword(it) } }
                 _ui.value = _ui.value.copy(error = saveFailed(failure))
             }
             }

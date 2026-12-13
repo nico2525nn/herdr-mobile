@@ -285,33 +285,6 @@ impl SessionCache {
         }
     }
 
-    fn emit(
-        &self,
-        kind: &str,
-        workspace_id: Option<String>,
-        tab_id: Option<String>,
-        pane_id: Option<String>,
-        status: Option<AgentStatus>,
-        label: Option<String>,
-        revision: i64,
-        detail: Option<serde_json::Value>,
-        message: Option<String>,
-    ) -> SemanticEvent {
-        SemanticEvent {
-            seq: 0,
-            kind: kind.to_string(),
-            at: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false),
-            workspace_id,
-            tab_id,
-            pane_id,
-            status,
-            label,
-            message,
-            revision: Some(revision),
-            detail,
-        }
-    }
-
     fn apply_status_change(&self, event: &HerdrEvent) -> Vec<SemanticEvent> {
         let pane_id = event.data.get("pane_id").and_then(|v| v.as_str()).unwrap_or("");
         let workspace_id = event
@@ -387,41 +360,28 @@ impl SessionCache {
             // close race); emitting Unknown here erased the real status.
             return out;
         };
-        out.push(self.emit(
-            "pane.status_changed",
-            Some(workspace_id.to_string()),
-            Some(tab_id.clone()),
-            Some(pane_id.to_string()),
-            Some(status),
-            None,
-            revision,
-            detected_agent
-                .clone()
-                .map(|agent| serde_json::json!({"status": {"app": agent}})),
-            message.clone(),
-        ));
-        out.push(self.emit(
-            "tab.status_changed",
-            Some(workspace_id.to_string()),
-            Some(tab_id),
-            None,
-            Some(tab_status),
-            None,
-            revision,
-            None,
-            message.clone(),
-        ));
-        out.push(self.emit(
-            "workspace.status_changed",
-            Some(workspace_id.to_string()),
-            None,
-            None,
-            Some(workspace_status),
-            None,
-            revision,
-            None,
+        out.push(SemanticEvent {
+            workspace_id: Some(workspace_id.to_string()),
+            tab_id: Some(tab_id.clone()),
+            pane_id: Some(pane_id.to_string()),
+            status: Some(status),
+            detail: detected_agent.clone().map(|agent| serde_json::json!({"status": {"app": agent}})),
+            message: message.clone(),
+            ..semantic("pane.status_changed", revision)
+        });
+        out.push(SemanticEvent {
+            workspace_id: Some(workspace_id.to_string()),
+            tab_id: Some(tab_id),
+            status: Some(tab_status),
+            message: message.clone(),
+            ..semantic("tab.status_changed", revision)
+        });
+        out.push(SemanticEvent {
+            workspace_id: Some(workspace_id.to_string()),
+            status: Some(workspace_status),
             message,
-        ));
+            ..semantic("workspace.status_changed", revision)
+        });
         self.sync_snapshot_seq();
         out
     }
@@ -474,56 +434,40 @@ impl SessionCache {
         // tree instead of a stale one. Zero extra traffic (reuses refresh).
         if let Some(before_snap) = &before_snap {
             for closed in diff_closed(before_snap, &snapshot) {
-                out.push(self.emit(
-                    closed.kind,
-                    Some(closed.workspace_id.clone()),
-                    closed.tab_id.clone(),
-                    closed.pane_id.clone(),
-                    None,
-                    None,
-                    revision,
-                    Some(serde_json::json!({"reconciled": true})),
-                    None,
-                ));
+                out.push(SemanticEvent {
+                    workspace_id: Some(closed.workspace_id.clone()),
+                    tab_id: closed.tab_id.clone(),
+                    pane_id: closed.pane_id.clone(),
+                    detail: Some(serde_json::json!({"reconciled": true})),
+                    ..semantic(closed.kind, revision)
+                });
             }
         }
         for drift in diff_statuses(&before, &snapshot) {
             // Unknown panes (born without a structural event) and drifted
             // panes both heal here with the same triplet.
             let detail = serde_json::json!({"reconciled": true});
-            out.push(self.emit(
-                "pane.status_changed",
-                Some(drift.workspace_id.clone()),
-                Some(drift.tab_id.clone()),
-                Some(drift.pane_id.clone()),
-                Some(drift.pane_status),
-                None,
-                revision,
-                Some(detail.clone()),
-                None,
-            ));
-            out.push(self.emit(
-                "tab.status_changed",
-                Some(drift.workspace_id.clone()),
-                Some(drift.tab_id.clone()),
-                None,
-                Some(drift.tab_status),
-                None,
-                revision,
-                Some(detail.clone()),
-                None,
-            ));
-            out.push(self.emit(
-                "workspace.status_changed",
-                Some(drift.workspace_id),
-                None,
-                None,
-                Some(drift.workspace_status),
-                None,
-                revision,
-                Some(detail),
-                None,
-            ));
+            out.push(SemanticEvent {
+                workspace_id: Some(drift.workspace_id.clone()),
+                tab_id: Some(drift.tab_id.clone()),
+                pane_id: Some(drift.pane_id.clone()),
+                status: Some(drift.pane_status),
+                detail: Some(detail.clone()),
+                ..semantic("pane.status_changed", revision)
+            });
+            out.push(SemanticEvent {
+                workspace_id: Some(drift.workspace_id.clone()),
+                tab_id: Some(drift.tab_id.clone()),
+                status: Some(drift.tab_status),
+                detail: Some(detail.clone()),
+                ..semantic("tab.status_changed", revision)
+            });
+            out.push(SemanticEvent {
+                workspace_id: Some(drift.workspace_id),
+                status: Some(drift.workspace_status),
+                detail: Some(detail),
+                ..semantic("workspace.status_changed", revision)
+            });
         }
         if !out.is_empty() {
             tracing::info!(drifted = out.len() / 3, "reconciled status drift");
@@ -586,7 +530,7 @@ impl SessionCache {
                 .collect();
             for workspace in &mut snapshot.workspaces {
                 if let Some((_, n)) = rank.get(workspace.id.as_str()) {
-                    workspace.number = *n as i64;
+                    workspace.number = *n;
                 }
             }
             snapshot.workspaces.sort_by(|a, b| {
@@ -608,17 +552,10 @@ impl SessionCache {
     /// AFTER any reconcile catch-up events so the hash covers them.
     pub fn tick_event(&self) -> SemanticEvent {
         let revision = self.revision.load(Ordering::SeqCst);
-        let ev = self.emit(
-            "snapshot.tick",
-            None,
-            None,
-            None,
-            None,
-            None,
-            revision,
-            Some(serde_json::json!({"hash": self.status_hash()})),
-            None,
-        );
+        let ev = SemanticEvent {
+            detail: Some(serde_json::json!({"hash": self.status_hash()})),
+            ..semantic("snapshot.tick", revision)
+        };
         self.sync_snapshot_seq();
         ev
     }
@@ -641,17 +578,12 @@ impl SessionCache {
         }) else {
             return vec![];
         };
-        let ev = self.emit(
-            "tab.renamed",
-            Some(workspace_id.to_string()),
-            Some(tab_id.to_string()),
-            None,
-            None,
-            Some(label),
-            revision,
-            None,
-            None,
-        );
+        let ev = SemanticEvent {
+            workspace_id: Some(workspace_id.to_string()),
+            tab_id: Some(tab_id.to_string()),
+            label: Some(label),
+            ..semantic("tab.renamed", revision)
+        };
         self.sync_snapshot_seq();
         vec![ev]
     }
@@ -668,17 +600,11 @@ impl SessionCache {
         }) else {
             return vec![];
         };
-        let ev = self.emit(
-            "workspace.renamed",
-            Some(workspace_id.to_string()),
-            None,
-            None,
-            None,
-            Some(label),
-            revision,
-            None,
-            None,
-        );
+        let ev = SemanticEvent {
+            workspace_id: Some(workspace_id.to_string()),
+            label: Some(label),
+            ..semantic("workspace.renamed", revision)
+        };
         self.sync_snapshot_seq();
         vec![ev]
     }
@@ -725,17 +651,12 @@ impl SessionCache {
         if !found {
             return vec![];
         }
-        vec![self.emit(
-            "pane.scroll_changed",
-            Some(workspace_id.to_string()),
-            None,
-            Some(pane_id.to_string()),
-            None,
-            None,
-            revision,
-            Some(serde_json::json!({"scroll": scroll})),
-            None,
-        )]
+        vec![SemanticEvent {
+            workspace_id: Some(workspace_id.to_string()),
+            pane_id: Some(pane_id.to_string()),
+            detail: Some(serde_json::json!({"scroll": scroll})),
+            ..semantic("pane.scroll_changed", revision)
+        }]
     }
 
     async fn apply_exit_diff(&self, event: &HerdrEvent) -> Result<Vec<SemanticEvent>> {
@@ -758,17 +679,13 @@ impl SessionCache {
         };
         let mut out = vec![];
         for closed in diff_closed(&before, &after) {
-            out.push(self.emit(
-                closed.kind,
-                Some(closed.workspace_id),
-                closed.tab_id,
-                closed.pane_id,
-                None,
-                None,
-                summary.revision,
-                Some(serde_json::json!({"via": "pane_exited"})),
-                None,
-            ));
+            out.push(SemanticEvent {
+                workspace_id: Some(closed.workspace_id),
+                tab_id: closed.tab_id,
+                pane_id: closed.pane_id,
+                detail: Some(serde_json::json!({"via": "pane_exited"})),
+                ..semantic(closed.kind, summary.revision)
+            });
         }
         if out.is_empty() {
             // Nothing vanished (duplicate exit, or pane already reaped by an
@@ -807,17 +724,13 @@ impl SessionCache {
         } else {
             Some(event.data.clone())
         };
-        let ev = self.emit(
-            kind,
+        let ev = SemanticEvent {
             workspace_id,
             tab_id,
             pane_id,
-            None,
-            None,
-            summary.revision,
             detail,
-            None,
-        );
+            ..semantic(kind, summary.revision)
+        };
         self.sync_snapshot_seq();
         Ok(vec![ev])
     }
@@ -1318,6 +1231,24 @@ fn workspace_path(
 
 pub fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false)
+}
+
+/// A semantic event with no fields set: callers fill what they know with
+/// struct update syntax. `seq` is stamped by the event bus.
+fn semantic(kind: &str, revision: i64) -> SemanticEvent {
+    SemanticEvent {
+        seq: 0,
+        kind: kind.to_string(),
+        at: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false),
+        workspace_id: None,
+        tab_id: None,
+        pane_id: None,
+        status: None,
+        label: None,
+        message: None,
+        revision: Some(revision),
+        detail: None,
+    }
 }
 
 #[cfg(test)]

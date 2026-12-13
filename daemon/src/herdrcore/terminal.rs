@@ -34,6 +34,7 @@ pub async fn bridge(mut socket: WebSocket, core: CoreClient, address: String, co
         "historyTruncated":false,
         "historyError":null,
         "visibleOk":true,
+        "ping":true,
     });
     socket.send(Message::Text(ready.to_string().into())).await.context("cannot send core terminal ready frame")?;
     attachment.grant_credit(INITIAL_CREDIT).await?;
@@ -95,6 +96,10 @@ pub async fn bridge(mut socket: WebSocket, core: CoreClient, address: String, co
                 match message {
                     Some(Ok(Message::Binary(bytes))) => attachment.send_data(&bytes).await?,
                     Some(Ok(Message::Text(text))) => {
+                        if let Some(pong) = crate::terminal::pong_for(text.as_str()) {
+                            sink.send(Message::Text(pong.into())).await?;
+                            continue;
+                        }
                         if handle_control(
                             &mut attachment,
                             text.as_str(),

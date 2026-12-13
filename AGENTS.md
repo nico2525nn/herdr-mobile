@@ -103,7 +103,7 @@ Compose UI (Home / Terminal / Settings)
 ./gradlew installDebug
 adb reverse tcp:8766 tcp:8765                  # debug Direct URL is 127.0.0.1:8766
 
-# Fast local gate: JVM tests + native build + JNI symbols + Rust tests
+# Fast local gate: JVM tests + native build + JNI symbols + Rust tests + clippy
 tools/check.sh
 
 # Tests
@@ -266,7 +266,7 @@ instrumented suites are not run, and APKs are not signed.
 | Compose/device UI | `*/src/androidTest`, `connectedDebugAndroidTest`; not run in CI |
 | Native engine | `terminal-ghostty/src/test` pure math + instrumented `GhosttyEngineSmokeTest` |
 | Rust | inline `#[cfg(test)]` in `daemon/src/**`; `cargo test --release --offline` |
-| Local gate | `tools/check.sh` (JVM + native + JNI + Rust, offline) |
+| Local gate | `tools/check.sh` (JVM + native + JNI + Rust tests + clippy `-D warnings`, offline) |
 | Device smoke | `tools/ci.sh` (private Herdr session/daemon, screenshots/uiautomator) |
 | Rex smoke | `tools/rex-smoke.sh` (private Rex server, Rex-only daemon, wire checks) |
 | CI | Push/PR: Kotlin/JVM, Rust, release/lint/JNI/32-bit ABI checks; dispatch: API 29/33/37 smoke |

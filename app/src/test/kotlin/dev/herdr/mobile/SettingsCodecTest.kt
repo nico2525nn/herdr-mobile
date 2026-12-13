@@ -36,7 +36,6 @@ class SettingsCodecTest {
         terminalLineHeight = 1.4f,
         scrollMode = ScrollMode.PAGE,
         cursorStyle = CursorStyle.BAR,
-        boldIsBright = false,
         transportMode = TransportMode.DIRECT,
         directUrl = "https://daemon.example.test:9999",
         directBackendMode = BackendMode.CORE,

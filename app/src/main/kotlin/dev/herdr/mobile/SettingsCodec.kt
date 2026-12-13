@@ -31,7 +31,6 @@ internal object SettingsKeys {
     val FONT_SIZE = intPreferencesKey("font_size")
     val LINE_HEIGHT = floatPreferencesKey("line_height")
     val CURSOR_STYLE = stringPreferencesKey("cursor_style")
-    val BOLD_BRIGHT = booleanPreferencesKey("bold_bright")
     val TRANSPORT_MODE = stringPreferencesKey("transport_mode")
     val DIRECT_URL = stringPreferencesKey("direct_url")
     val DIRECT_BACKEND = stringPreferencesKey("direct_backend")
@@ -97,7 +96,6 @@ internal fun decodeSettings(
     terminalLineHeight = prefs[SettingsKeys.LINE_HEIGHT] ?: 1.15f,
     scrollMode = ScrollMode.fromWire(prefs[SettingsKeys.SCROLL_MODE]),
     cursorStyle = CursorStyle.fromWire(prefs[SettingsKeys.CURSOR_STYLE]),
-    boldIsBright = prefs[SettingsKeys.BOLD_BRIGHT] ?: true,
     transportMode = TransportMode.fromWire(prefs[SettingsKeys.TRANSPORT_MODE]),
     directUrl = prefs[SettingsKeys.DIRECT_URL] ?: BuildConfig.DEFAULT_DIRECT_URL,
     directBackendMode = BackendMode.fromWire(prefs[SettingsKeys.DIRECT_BACKEND]),
@@ -135,7 +133,6 @@ internal fun MutablePreferences.writeSettings(
     this[SettingsKeys.LINE_HEIGHT] = next.terminalLineHeight
     this[SettingsKeys.SCROLL_MODE] = next.scrollMode.wire
     this[SettingsKeys.CURSOR_STYLE] = next.cursorStyle.wire
-    this[SettingsKeys.BOLD_BRIGHT] = next.boldIsBright
     this[SettingsKeys.TRANSPORT_MODE] = next.transportMode.wire
     this[SettingsKeys.DIRECT_URL] = next.directUrl
     this[SettingsKeys.DIRECT_BACKEND] = next.directBackendMode.wire

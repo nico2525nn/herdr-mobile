@@ -16,7 +16,8 @@ class TerminalLinkStatusTest {
         detached: String? = null,
         elapsed: Long = 0,
         hasBackend: Boolean = true,
-    ) = terminalLinkStatus(connection, stale, failure, detached, elapsed, hasBackend)
+        stalled: Boolean = false,
+    ) = terminalLinkStatus(connection, stale, failure, detached, elapsed, hasBackend, stalled)
 
     @Test
     fun `no backend is the placeholder's state, not a row`() {
@@ -39,10 +40,18 @@ class TerminalLinkStatusTest {
     }
 
     @Test
-    fun `reconnecting shows elapsed seconds`() {
+    fun `reconnecting counts in tenths, then seconds, then minutes`() {
+        assertEquals(TerminalLinkStatus("Reconnecting", LinkTone.BUSY), status(ConnectionState.RECONNECTING, elapsed = 300))
+        assertEquals(TerminalLinkStatus("Reconnecting", LinkTone.BUSY, "7.4s"), status(ConnectionState.RECONNECTING, elapsed = 7_480))
+        assertEquals(TerminalLinkStatus("Reconnecting", LinkTone.BUSY, "42s"), status(ConnectionState.RECONNECTING, elapsed = 42_900))
+        assertEquals(TerminalLinkStatus("Reconnecting", LinkTone.BUSY, "2m 05s"), status(ConnectionState.RECONNECTING, elapsed = 125_000))
+    }
+
+    @Test
+    fun `an unanswered pane on a live link says no response`() {
         assertEquals(
-            TerminalLinkStatus("Reconnecting… 7s", LinkTone.BUSY),
-            status(ConnectionState.RECONNECTING, elapsed = 7),
+            TerminalLinkStatus("No response", LinkTone.BUSY, "0.6s"),
+            status(ConnectionState.CONNECTED, stalled = true, elapsed = 640),
         )
     }
 
@@ -57,7 +66,7 @@ class TerminalLinkStatusTest {
     @Test
     fun `a detached stream on a live link says reattaching`() {
         assertEquals(
-            TerminalLinkStatus("Reattaching…", LinkTone.BUSY),
+            TerminalLinkStatus("Reattaching", LinkTone.BUSY),
             status(ConnectionState.CONNECTED, detached = "released"),
         )
     }
@@ -65,11 +74,11 @@ class TerminalLinkStatusTest {
     @Test
     fun `lagged resync and stale have distinct copy`() {
         assertEquals(
-            TerminalLinkStatus("Resyncing…", LinkTone.BUSY),
+            TerminalLinkStatus("Resyncing", LinkTone.BUSY),
             status(ConnectionState.CONNECTED, detached = "lagged_resync"),
         )
         assertEquals(
-            TerminalLinkStatus("Refreshing…", LinkTone.WARNING),
+            TerminalLinkStatus("Refreshing", LinkTone.WARNING),
             status(ConnectionState.CONNECTED, stale = true),
         )
     }

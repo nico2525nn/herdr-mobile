@@ -511,17 +511,17 @@ class PaneSessionController(
         currentCoroutineContext().ensureActive()
         if (session.targetGeneration != generation) return
 
-        val previous = backendFlow.value
-        val previousPaneId = backendPaneId
-        val samePane = previous != null && previousPaneId == target.paneId
-        if (!samePane) {
+        // The same pane's current controller stays up until the replacement paints.
+        val kept = backendFlow.value?.takeIf { backendPaneId == target.paneId }
+        if (kept == null) {
             // A pane switch must not leave the old pane as the routing or
             // display target: input would go to the pane the user left. Clear
             // it before opening the replacement; the placeholder owns the
             // transition.
+            val leaving = backendFlow.value
             backendFlow.value = null
             backendPaneId = null
-            previous?.let { releaseInBackground(it) }
+            leaving?.let { releaseInBackground(it) }
         }
 
         val connection = openTerminalConnection(
@@ -580,17 +580,17 @@ class PaneSessionController(
             pendingFlushJob?.cancel()
             if (backendFlow.value === backend) backendFlow.value = null
             releaseInBackground(backend)
-            if (samePane && previous != null) releaseInBackground(previous)
+            kept?.let { releaseInBackground(it) }
             return
         }
         // No suspension between publishing and opening the gate: a UI
         // dispatch cannot slip between them on the main dispatcher. The gate
         // must be up before the (suspending) old-backend release below.
         startPendingFlush(backend, generation)
-        if (samePane && previous != null && previous !== backend) {
+        if (kept != null && kept !== backend) {
             // The new bridge is attached; release the old controller only now.
             try {
-                withContext(NonCancellable) { previous.release() }
+                withContext(NonCancellable) { kept.release() }
             } catch (_: Exception) {
             }
         }
@@ -677,34 +677,25 @@ class PaneSessionController(
             pendingInput.enqueue(op)
             return
         }
-        if (backend != null) {
-            // A detached stream keeps the backend in the flow so the last
-            // frame stays visible, but its socket is already closed. Queue
-            // input instead of silently discarding it in ws.send().
-            when (backend.state.value) {
-                is BackendState.Detached, is BackendState.Failed -> {
-                    pendingInput.enqueue(op)
-                    return
-                }
-                else -> Unit
-            }
-            val generation = targetOwnerGeneration ?: return
-            if (generation != session.targetGeneration) return
-            scope.launch {
-                if (!isCurrent(backend, generation)) return@launch
-                try {
-                    op(backend)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (isCurrent(backend, generation)) {
-                        onMessage(UiMessage.SendFailed(e.message))
-                    }
-                }
-            }
+        // A detached stream keeps the backend in the flow so the last frame
+        // stays visible, but its socket is already closed. Queue input instead
+        // of silently discarding it in ws.send().
+        if (backend.state.value is BackendState.Detached || backend.state.value is BackendState.Failed) {
+            pendingInput.enqueue(op)
             return
         }
-        pendingInput.enqueue(op)
+        scope.launch {
+            if (!isCurrent(backend, generation)) return@launch
+            try {
+                op(backend)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isCurrent(backend, generation)) {
+                    onMessage(UiMessage.SendFailed(e.message))
+                }
+            }
+        }
     }
 
     /**

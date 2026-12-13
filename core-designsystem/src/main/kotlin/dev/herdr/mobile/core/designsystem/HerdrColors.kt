@@ -61,14 +61,6 @@ internal val HerdrColorsLight = HerdrColors(
     unknown = Color(0xFF6E7285),
 )
 
-/**
- * Very light tonal wash for a surface that belongs to [status]. Used sparingly — a dot does
- * the talking; the wash only groups. Alpha is deliberately small so dynamic colour stays
- * dominant.
- */
-fun HerdrColors.tintFor(status: AgentStatus, alpha: Float = 0.08f): Color =
-    forStatus(status).copy(alpha = alpha)
-
 /** Content description for a status dot, so TalkBack never reports colour alone. */
 fun AgentStatus.contentDescription(): String = when (this) {
     AgentStatus.BLOCKED -> "Blocked, waiting for input"
@@ -77,14 +69,4 @@ fun AgentStatus.contentDescription(): String = when (this) {
     AgentStatus.IDLE -> "Idle"
     AgentStatus.FAILED -> "Failed"
     AgentStatus.UNKNOWN -> "Status unknown"
-}
-
-/** Short visible label for a status, shown next to the dot where space allows. */
-fun AgentStatus.shortLabel(): String = when (this) {
-    AgentStatus.BLOCKED -> "blocked"
-    AgentStatus.WORKING -> "working"
-    AgentStatus.DONE -> "done"
-    AgentStatus.IDLE -> "idle"
-    AgentStatus.FAILED -> "failed"
-    AgentStatus.UNKNOWN -> "unknown"
 }

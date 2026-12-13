@@ -179,8 +179,8 @@ fn decode_png_rgba(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     buffer.truncate(info.buffer_size());
     let rgba = match info.color_type {
         png::ColorType::Rgba => buffer,
-        png::ColorType::GrayscaleAlpha => buffer.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
-        png::ColorType::Rgb => buffer.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buffer.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Rgb => buffer.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
         png::ColorType::Grayscale => buffer.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return None,
     };
@@ -239,8 +239,8 @@ fn to_rgba(raw: &[u8], format: i32, width: u32, height: u32) -> Option<Vec<u8>> 
     }
     Some(match bpp {
         4 => raw.to_vec(),
-        3 => raw.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        2 => raw.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        3 => raw.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        2 => raw.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
         _ => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
     })
 }
@@ -757,7 +757,7 @@ mod tests {
         let back = Terminal::decode(&trimmed).unwrap();
         assert_eq!(back.history_rows, kept);
         // At least what was asked for, never the whole history.
-        assert!(kept >= 500 && kept < 4970, "rows {kept}");
+        assert!((500..4970).contains(&kept), "rows {kept}");
         // Asking for more than exists returns everything.
         let (_, all) = decoded.terminal.encode_trimmed(1_000_000).unwrap();
         assert!(all >= 4970);

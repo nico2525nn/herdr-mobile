@@ -47,9 +47,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdr.mobile.core.designsystem.CandleGlow
 import dev.herdr.mobile.core.designsystem.HerdrChromeTheme
 import dev.herdr.mobile.core.designsystem.HerdrTheme
-import dev.herdr.mobile.core.designsystem.LocalUiCopy
-import dev.herdr.mobile.core.designsystem.rememberElapsedSeconds
 import dev.herdr.mobile.core.designsystem.UiMessage
+import dev.herdr.mobile.core.designsystem.text
 import dev.herdr.mobile.core.model.ConnectionState
 import dev.herdr.mobile.core.model.UiFocusState
 import androidx.compose.runtime.getValue
@@ -158,10 +157,6 @@ private fun TerminalScreenContent(
         mutableStateOf<WorkspaceMenuTarget?>(null)
     }
     var backendState by remember { mutableStateOf<BackendState?>(null) }
-    val frozenStore = remember { FrozenFrameStore<android.graphics.Bitmap>() }
-    // A frame belongs to exactly one target and backend. A tab/pane switch or
-    // a backend replacement must never show the previous pane's screen.
-    LaunchedEffect(state.target, state.backend) { frozenStore.onOwnerChanged() }
     // Pane switches animate on a shared axis: the leaving frame slides out as
     // the arriving pane slides in once it has painted.
     val paneSwitch = rememberTerminalSwitch<android.graphics.Picture>()
@@ -295,14 +290,21 @@ private fun TerminalScreenContent(
     val detached = backendState as? BackendState.Detached
     val busyLink = state.connection == ConnectionState.CONNECTING ||
         state.connection == ConnectionState.RECONNECTING
-    val elapsed = rememberElapsedSeconds(busyLink && state.backend != null)
+    val stalledSince by (state.backend?.stalledSince ?: NotStalled).collectAsStateWithLifecycle()
+    // One count for one episode: a stall that turns into a reconnect keeps
+    // counting from when the pane stopped answering.
+    val elapsed = rememberEpisodeMillis(
+        active = (busyLink || stalledSince != null) && state.backend != null,
+        startedAt = stalledSince,
+    )
     val linkStatus = terminalLinkStatus(
         connection = state.connection,
         stale = state.stale,
         failure = state.statusMessage,
         detachedReason = detached?.reason,
-        elapsedSeconds = elapsed,
+        elapsedMs = elapsed,
         hasBackend = state.backend != null,
+        stalled = stalledSince != null,
     )
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -389,9 +391,6 @@ private fun TerminalScreenContent(
                     )
                 }
             }
-            // The row overlays the terminal and the terminal view is shifted down
-            // by the same 32dp with a graphics translation. No layout height and
-            // no PTY resize change when the row appears or disappears.
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -424,18 +423,6 @@ private fun TerminalScreenContent(
                         onRetry = { viewModel.retryAttach() },
                         onBack = onNavigateHome,
                         onBackendState = { backendState = it },
-                        linkRowVisible = linkStatus != null,
-                        captureEpoch = frozenStore.epoch,
-                        onFrameCaptured = { epoch, ownerBackend, ownerTarget, bitmap ->
-                            frozenStore.onCaptured(
-                                ownerEpoch = epoch,
-                                ownerBackend = ownerBackend,
-                                ownerTarget = ownerTarget,
-                                captured = bitmap,
-                                currentBackend = state.backend,
-                                currentTarget = state.target,
-                            )
-                        },
                         keyboardShowRequest = keyboardShowRequest,
                         keyboardShowHandled = keyboardShowHandled,
                         onKeyboardShowHandled = { keyboardShowHandled = it },
@@ -482,39 +469,14 @@ private fun TerminalScreenContent(
                             drawIntoCanvas { it.nativeCanvas.drawPicture(frame) }
                         },
                 )
-                // The frozen full frame is fitted into the area below the 32dp
-                // status strip. Both the top and the bottom row stay visible; the
-                // live view and its PTY are never resized.
-                val visibleFrame = frozenStore
-                    .frameFor(state.backend, state.target)
-                    ?.takeIf { linkStatus != null }
-                visibleFrame?.let { bitmap ->
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = TerminalLinkRowHeight)
-                            .align(Alignment.TopStart),
-                    )
-                }
-                if (linkStatus != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(TerminalLinkRowHeight)
-                            .background(MaterialTheme.colorScheme.background)
-                            .align(Alignment.TopCenter),
-                    )
-                    TerminalLinkRow(
-                        status = linkStatus,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(TerminalLinkRowHeight)
-                            .align(Alignment.TopCenter),
-                    )
-                }
+                // Link state floats over the live terminal: nothing is
+                // resized, frozen or moved while the link recovers.
+                TerminalLinkPill(
+                    status = linkStatus,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp),
+                )
                 val transient = state.statusMessage
                 if (transient != null && !terminalFailure) {
                     androidx.compose.material3.Snackbar(
@@ -524,7 +486,7 @@ private fun TerminalScreenContent(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = transient.let { LocalUiCopy.current.render(it) },
+                                text = transient.text(),
                                 modifier = Modifier.weight(1f),
                             )
                             if (transient is UiMessage.TargetChanged) {
@@ -547,8 +509,9 @@ private fun TerminalScreenContent(
                 onCjkFocusChanged = { cjkFieldFocused = it },
             )
         }
-        // One light from the top of the screen through the rails, the link row
-        // and the head of the terminal. Separate glows per layer meet at a seam.
+        // One light from the top of the screen through the rails and the head
+        // of the terminal, behind the link pill. Separate glows per layer meet
+        // at a seam.
         if (linkStatus != null) {
             val topInset = with(screenDensity) { safeInsets.getTop(this).toDp() }
             CandleGlow(

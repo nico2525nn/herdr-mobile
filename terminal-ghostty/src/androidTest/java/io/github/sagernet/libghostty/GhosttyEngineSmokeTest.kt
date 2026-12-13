@@ -7,8 +7,6 @@ import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -179,75 +177,6 @@ class GhosttyEngineSmokeTest {
         session.close()
     }
 
-    @Test
-    fun frozenCapturePaintsTheCursorWhenBlinkIsOff() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        lateinit var session: GhosttyTerminalSession
-        lateinit var view: GhosttyTerminalView
-
-        instrumentation.runOnMainSync {
-            session = GhosttyTerminalSession(
-                context,
-                GhosttyTerminalSession.Options(columns = 20, rows = 6),
-            )
-            session.setTheme(
-                GhosttyTheme(
-                    foreground = 0xFFE8E8E8.toInt(),
-                    background = 0xFF101010.toInt(),
-                    cursorColor = 0xFFEB4765.toInt(),
-                    selectionBackground = null,
-                    selectionForeground = null,
-                    palette = List(256) { null },
-                ),
-            )
-            session.setColorScheme(true)
-            view = GhosttyTerminalView(context)
-            view.session = session
-            view.measure(
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
-            )
-            view.layout(0, 0, 400, 240)
-            session.feedOutput("$ ".toByteArray())
-        }
-        instrumentation.waitForIdleSync()
-        Thread.sleep(250)
-        instrumentation.waitForIdleSync()
-
-        instrumentation.runOnMainSync {
-            val cell = view.cursorCellForTest()
-            assertNotNull("cursor cell", cell)
-            val (col, row, cw, ch) = cell!!
-            val x = (col * cw + cw / 2).coerceIn(0, view.width - 1)
-            val y = (row * ch + ch / 2).coerceIn(0, view.height - 1)
-            val backgroundX = (19 * cw + cw / 2).coerceIn(0, view.width - 1)
-
-            // Hold the real blink phase off with blinking scheduled: the draw
-            // guard now hides the cursor on an ordinary frame.
-            view.setBlinkScheduledForTest(true)
-            view.setBlinkPhaseForTest(false)
-            val ordinary = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(ordinary))
-            val background = ordinary.getPixel(backgroundX, y)
-            assertEquals(
-                "an ordinary blink-off draw must hide the cursor",
-                background,
-                ordinary.getPixel(x, y),
-            )
-
-            // captureFrameWithCursor forces the phase on for this draw.
-            val frame = view.captureFrameWithCursor()
-            assertNotNull("frozen frame", frame)
-            assertEquals(
-                "captureFrameWithCursor must paint the cursor cell",
-                0xFFEB4765.toInt(),
-                frame!!.getPixel(x, y),
-            )
-        }
-        session.close()
-    }
-
 
     @Test
     fun routingChangeDropsInFlightFlingInertia() {
@@ -288,5 +217,4 @@ class GhosttyEngineSmokeTest {
         )
         session.close()
     }
-
 }

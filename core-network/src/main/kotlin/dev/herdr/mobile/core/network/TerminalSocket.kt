@@ -113,6 +113,12 @@ interface TerminalConnection {
     suspend fun requestHistory(rows: Int) {}
 
     /**
+     * When the link stopped answering input (wall-clock ms), or null. Set only
+     * by daemons that answer pings; a quiet pane is never "stalled".
+     */
+    val stalledSince: StateFlow<Long?> get() = NeverStalled
+
+    /**
      * Drop the replay cache once the live consumer has drained it. The cache
      * exists only for the attach race (prelude before the pump subscribes);
      * afterwards it would pin history frames for the session's lifetime.
@@ -121,6 +127,8 @@ interface TerminalConnection {
 
     val isOpen: Boolean
 }
+
+private val NeverStalled: StateFlow<Long?> = MutableStateFlow<Long?>(null).asStateFlow()
 
 sealed interface TerminalInbound {
     data class Ready(
@@ -204,6 +212,7 @@ class TerminalSocket(
     private val releaseFrameSent = AtomicBoolean(false)
     private val releaseDrained = CompletableDeferred<Unit>()
     private val sendBroken = AtomicBoolean(false)
+    private val released = AtomicBoolean(false)
     /**
      * Do not publish inbound frames before the first collector exists.
      * SharedFlow replay keeps the LAST N emissions; an initial prelude
@@ -404,7 +413,10 @@ class TerminalSocket(
             }
             while (true) {
                 val result = outbound.trySend(frame)
-                if (result.isSuccess) return@withLock
+                if (result.isSuccess) {
+                    if (frame !is OutboundFrame.Release) watchForReply()
+                    return@withLock
+                }
                 if (result.isClosed) {
                     throw IllegalStateException("terminal stream is closed")
                 }
@@ -476,11 +488,32 @@ class TerminalSocket(
         enqueue(OutboundFrame.Text("""{"type":"history","rows":$rows}"""))
     }
 
-    private val released = AtomicBoolean(false)
+    private val watch = ResponseWatch(System::currentTimeMillis)
+    private val _stalledSince = MutableStateFlow<Long?>(null)
+    override val stalledSince: StateFlow<Long?> = _stalledSince.asStateFlow()
 
-    /** OkHttp delivers messages on one thread, in order: no lock needed. */
-    private var pendingSnapshot: RexRecord.SnapshotHeader? = null
+    /** The daemon answers `ping` (its `ready` says so); older ones would leave every probe unanswered. */
+    @Volatile private var pingSupported = false
 
+    /** Input went out: if nothing comes back, probe once, then report the stall. */
+    private fun watchForReply() {
+        if (!pingSupported) return
+        val id = watch.sent() ?: return
+        scope.launch {
+            delay(ResponseWatch.PROBE_MS)
+            if (watch.openSince(id) == null) return@launch
+            socket?.send("""{"type":"ping","id":$id}""")
+            delay(ResponseWatch.STALL_MS - ResponseWatch.PROBE_MS)
+            watch.openSince(id)?.let { _stalledSince.value = it }
+        }
+    }
+
+    /** Anything arrived: the link answers. */
+    private fun heard() {
+        if (watch.received()) _stalledSince.value = null
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     override fun clearReplayCache() {
         _inbound.resetReplayCache()
     }
@@ -539,27 +572,24 @@ class TerminalSocket(
         /** This connection's decoder; frames are compressed once `ready` says so. */
         private val zstd: ZstdStream? = if (endpoint.backendMode == BackendMode.REX) ZstdStream.open() else null
         private var compressed = false
+        /** Headers waiting for their binary frame. OkHttp delivers on one thread, in order. */
+        private var pendingSnapshot: RexRecord.SnapshotHeader? = null
         private var pendingImage: RexImage? = null
-
-        /**
-         * Image state of the newest snapshot, guarded by [stream]: which ids
-         * still need pixels (by hash; two ids may share pixels), the snapshot
-         * epoch, where the live stream stands, and fills waiting for it to
-         * reach a sequence boundary. Snapshots, live bytes and fills are
-         * emitted under the same lock, so their order is the engine's order.
-         */
-        private val stream = Any()
-        private var unfilled: Map<String, List<RexImage>> = emptyMap()
-        private var snapshotEpoch = 0
-        private val boundary = VtBoundary()
-        private val waitingFills = ArrayList<Pair<Int, ByteArray>>()
-        private val imageLane = kotlinx.coroutines.Dispatchers.Default.limitedParallelism(1)
+        private val stream = RexImageFills(
+            source = images?.takeIf { endpoint.backendMode == BackendMode.REX },
+            scope = scope,
+            emit = ::emit,
+            want = { hashes ->
+                socket?.send("""{"type":"images_want","hashes":[${hashes.joinToString(",") { "\"$it\"" }}]}""")
+            },
+        )
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             open.set(true)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            heard()
             val snapshot = pendingSnapshot
             pendingSnapshot = null
             val image = pendingImage
@@ -575,80 +605,17 @@ class TerminalSocket(
             } else {
                 bytes.toByteArray()
             }
-            if (image != null) {
-                receiveImage(image, data)
-                return
-            }
-            synchronized(stream) {
-                if (snapshot != null) {
-                    snapshotEpoch++
-                    unfilled = emptyMap()
-                    waitingFills.clear()
-                    boundary.reset()
-                    emit(TerminalInbound.Snapshot(data, snapshot.historyRows))
-                    return
-                }
-                emit(TerminalInbound.Bytes(data))
-                boundary.feed(data)
-                if (waitingFills.isNotEmpty() && boundary.atGround) {
-                    for ((id, fill) in waitingFills) if (id !in boundary.touched) emit(TerminalInbound.Bytes(fill))
-                    waitingFills.clear()
-                }
-            }
-        }
-
-        /** Fills cached images now and asks the daemon for the rest. */
-        private fun offerImages(webSocket: WebSocket, items: List<RexImage>) {
-            val source = images ?: return
-            val byHash = items.groupBy { it.hash }
-            val epoch = synchronized(stream) {
-                unfilled = byHash
-                snapshotEpoch
-            }
-            scope.launch(imageLane) {
-                val missing = byHash.keys.filter { hash ->
-                    val webp = source.cached(hash) ?: return@filter true
-                    fill(source, hash, webp, epoch)
-                    false
-                }
-                if (missing.isNotEmpty() && epoch == synchronized(stream) { snapshotEpoch }) {
-                    val hashes = missing.joinToString(",") { "\"$it\"" }
-                    webSocket.send("""{"type":"images_want","hashes":[$hashes]}""")
-                }
-            }
-        }
-
-        private fun receiveImage(image: RexImage, webp: ByteArray) {
-            val source = images ?: return
-            scope.launch(imageLane) {
-                source.save(image.hash, webp)
-                fill(source, image.hash, webp, synchronized(stream) { snapshotEpoch })
-            }
-        }
-
-        /** Restores every id of the newest snapshot that shows these pixels. */
-        private fun fill(source: RexImageSource, hash: String, webp: ByteArray, epoch: Int) {
-            val targets = synchronized(stream) { unfilled[hash] } ?: return
-            val first = targets.first()
-            val rgba = source.decode(webp, first.width, first.height) ?: return
-            val fills = targets.map { it.id to rexImageFill(it.id, it.width, it.height, rgba) }
-            synchronized(stream) {
-                // A newer snapshot replaced the terminal: its own list fills it.
-                if (epoch != snapshotEpoch || unfilled[hash] == null) return
-                unfilled = unfilled - hash
-                for ((id, bytes) in fills) {
-                    when {
-                        // The program re-sent or deleted this id since the snapshot.
-                        id in boundary.touched -> Unit
-                        // Never inside a sequence or a character: wait for a boundary.
-                        boundary.atGround -> emit(TerminalInbound.Bytes(bytes))
-                        else -> waitingFills += id to bytes
-                    }
-                }
+            when {
+                image != null -> stream.received(image, data)
+                snapshot != null -> stream.snapshot(data, snapshot.historyRows)
+                else -> stream.bytes(data)
             }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            heard()
+            if (!pingSupported && isPingReady(text)) pingSupported = true
+            if (text.contains(""""type":"pong"""")) return
             if (zstd != null && !compressed && isZstdReady(text)) compressed = true
             if (endpoint.backendMode == BackendMode.REX) {
                 when (val record = parseRexRecord(text)) {
@@ -661,7 +628,7 @@ class TerminalSocket(
                         return
                     }
                     is RexRecord.Images -> {
-                        offerImages(webSocket, record.items.filter { item -> item.hash.all { it in '0'..'9' || it in 'a'..'f' } })
+                        stream.offer(record.items)
                         return
                     }
                     is RexRecord.ImageHeader -> {
@@ -687,9 +654,16 @@ class TerminalSocket(
             webSocket.close(code, reason)
         }
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        /** The socket is gone: nothing is awaited any more, and the decoder is freed. */
+        private fun ended() {
             open.set(false)
+            watch.received()
+            _stalledSince.value = null
             zstd?.close()
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            ended()
             if (_state.value is TerminalAttachmentState.Attaching ||
                 _state.value is TerminalAttachmentState.Attached
             ) {
@@ -699,8 +673,7 @@ class TerminalSocket(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            open.set(false)
-            zstd?.close()
+            ended()
             val message = t.message ?: response?.message.orEmpty()
             if (_state.value is TerminalAttachmentState.Attaching) {
                 _state.value = TerminalAttachmentState.Failed("connect_failed", message)

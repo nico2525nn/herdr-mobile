@@ -45,9 +45,12 @@ struct Release {
     digest: String,
 }
 
+/// The last release check: when, and the newer release (or the error).
+type Checked = Option<(Instant, Result<Option<Release>, String>)>;
+
 #[derive(Default)]
 pub struct SelfUpdater {
-    checked: Mutex<Option<(Instant, Result<Option<Release>, String>)>>,
+    checked: Mutex<Checked>,
     running: AtomicBool,
 }
 

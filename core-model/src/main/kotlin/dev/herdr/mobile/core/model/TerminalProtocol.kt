@@ -1,12 +1,10 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package dev.herdr.mobile.core.model
 
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 /**
  * Wire contract for `WS /v1/terminal/{paneId}`.
@@ -210,10 +208,3 @@ data class TerminalRelease(
         const val TYPE = "release"
     }
 }
-
-fun terminalError(code: String, message: String): JsonObject =
-    buildJsonObject {
-        put("type", TerminalProtocol.Failure.TYPE)
-        put("code", code)
-        put("message", message)
-    }

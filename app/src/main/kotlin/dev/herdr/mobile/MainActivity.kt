@@ -85,7 +85,6 @@ private data object SettingsRoute
 @Serializable
 private data class TerminalRoute(val workspaceId: String? = null, val tabId: String? = null, val paneId: String? = null)
 
-private const val DEEP_LINK_STATE = "handled_deep_link"
 private const val UI_PREFS = "herdr_ui"
 private const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
 
@@ -98,36 +97,10 @@ class MainActivity : ComponentActivity() {
      */
     private val deepLinkTarget = MutableStateFlow<TerminalRoute?>(null)
 
-    /**
-     * The deep link this activity already applied. Saved across recreation so a
-     * configuration change does not re-navigate, while a new notification tap
-     * (different route) still wins.
-     */
-    private var lastHandledDeepLink: TerminalRoute? = null
-
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             // Granted or not, the relay no-ops safely; no retry nag here.
         }
-
-    private fun encodeRoute(route: TerminalRoute?): String? =
-        route?.let { listOf(it.workspaceId, it.tabId, it.paneId).joinToString("|") { id -> id ?: "" } }
-
-    private fun decodeRoute(raw: String?): TerminalRoute? {
-        if (raw == null) return null
-        val parts = raw.split('|')
-        if (parts.size != 3) return null
-        return TerminalRoute(
-            workspaceId = parts[0].ifBlank { null },
-            tabId = parts[1].ifBlank { null },
-            paneId = parts[2].ifBlank { null },
-        )
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putString(DEEP_LINK_STATE, encodeRoute(lastHandledDeepLink))
-    }
 
     private fun NotificationDeepLink.Target.toRoute(): TerminalRoute =
         TerminalRoute(workspaceId, tabId, paneId)
@@ -181,11 +154,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         // Notification deep link: the non-exported proxy published a one-shot
         // target; never read terminal extras from this exported activity.
-        NotificationDeepLink.consume()?.let {
-            val route = it.toRoute()
-            lastHandledDeepLink = route
-            deepLinkTarget.value = route
-        }
+        NotificationDeepLink.consume()?.let { deepLinkTarget.value = it.toRoute() }
     }
 }
 

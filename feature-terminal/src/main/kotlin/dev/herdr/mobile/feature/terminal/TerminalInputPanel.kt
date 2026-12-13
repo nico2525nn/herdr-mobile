@@ -279,26 +279,3 @@ internal fun BottomInputPanel(
         }
     }
 }
-
-/**
- * Grid for a view size + text size, computed EXACTLY the way Termux's own
- * updateSize does (monospace "X" advance, ceiled font spacing): the attach
- * geometry (and the daemon's prelude blank-fill) must match the view's grid
- * or history banking falls short. Same 20x5 clamp as the old view.
- */
-internal fun gridFor(
-    textSizePx: Int,
-    widthPx: Int,
-    heightPx: Int,
-    familyName: String = "monospace",
-): Pair<Int, Int> {
-    if (textSizePx <= 0 || widthPx <= 0 || heightPx <= 0) return 80 to 24
-    val paint = android.graphics.Paint().apply {
-        textSize = textSizePx.toFloat()
-        typeface = android.graphics.Typeface.create(familyName, android.graphics.Typeface.NORMAL)
-    }
-    val cellWidth = paint.measureText("X").toInt().coerceAtLeast(1)
-    val cellHeight = kotlin.math.ceil(paint.fontSpacing).toInt().coerceAtLeast(1)
-    return maxOf(20, widthPx / cellWidth) to
-        maxOf(5, heightPx / cellHeight)
-}

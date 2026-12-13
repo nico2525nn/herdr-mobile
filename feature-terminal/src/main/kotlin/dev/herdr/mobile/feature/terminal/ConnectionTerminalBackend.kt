@@ -62,6 +62,9 @@ class ConnectionTerminalBackend(
         }
     }
 
+    /** When the pane stopped answering input, or null (see TerminalConnection.stalledSince). */
+    val stalledSince: StateFlow<Long?> get() = inner.stalledSince
+
     suspend fun requestHistory(rows: Int) = inner.requestHistory(rows)
 
     fun clearReplayCache() = inner.clearReplayCache()

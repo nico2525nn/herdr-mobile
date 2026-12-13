@@ -152,7 +152,6 @@ data class AppSettings(
     val terminalFontSizeSp: Int = 12,
     val terminalLineHeight: Float = 1.15f,
     val cursorStyle: CursorStyle = CursorStyle.BLOCK,
-    val boldIsBright: Boolean = true,
 
     val transportMode: TransportMode = TransportMode.SSH,
     val activeProfileId: String? = null,

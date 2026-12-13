@@ -26,9 +26,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.herdr.mobile.core.designsystem.LocalUiCopy
 import dev.herdr.mobile.core.model.ConnectionState
 import kotlinx.coroutines.delay
+import dev.herdr.mobile.core.designsystem.text
 
 /**
  * Semantic overview: workspace cards with peer tab chips, never a terminal grid.
@@ -125,7 +125,7 @@ fun HomeScreen(
                     .align(Alignment.BottomCenter)
                     .padding(16.dp),
             ) {
-                Text(LocalUiCopy.current.render(shown))
+                Text(shown.text())
             }
         }
     }

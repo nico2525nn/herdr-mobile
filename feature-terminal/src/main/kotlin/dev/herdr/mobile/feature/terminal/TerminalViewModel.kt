@@ -137,13 +137,13 @@ class TerminalViewModel(
         stickyFlow,
         _reorderReset,
     ) { flows: Array<Any?> ->
-        @Suppress("UNCHECKED_CAST")
         val clientState = flows[0] as dev.herdr.mobile.core.network.HerdrClientState
         val target = flows[1] as TerminalTarget?
         val backend = flows[2] as ConnectionTerminalBackend?
         val settings = flows[3] as AppSettings
         val page = flows[4] as InputPanelPage
         val message = flows[5] as UiMessage?
+        @Suppress("UNCHECKED_CAST")
         val sticky = flows[6] as Set<TerminalKeyEncoder.Modifier>
         val reset = flows[7] as Long
         TerminalUiState(

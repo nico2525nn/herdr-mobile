@@ -50,7 +50,7 @@ mod tests {
     fn rejects_prefixes_whose_length_difference_is_a_multiple_of_256() {
         // Regression: `(a.len() ^ b.len()) as u8` truncated 1 vs 257 to zero;
         // the cycling loop then compared only matching 'a' bytes.
-        let short = "a".repeat(1);
+        let short = "a".to_string();
         let long = "a".repeat(257);
         assert!(!tokens_equal(&short, &long));
         assert!(!tokens_equal(&long, &short));

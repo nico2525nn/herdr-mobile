@@ -21,8 +21,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdr.mobile.core.designsystem.HerdrMonoSmall
 import dev.herdr.mobile.core.designsystem.HerdrPageGutter
 import dev.herdr.mobile.core.designsystem.HerdrTextInset
-import dev.herdr.mobile.core.designsystem.LocalUiCopy
 import dev.herdr.mobile.core.designsystem.ScreenHeader
+import dev.herdr.mobile.core.designsystem.text
 import dev.herdr.mobile.core.model.HostProfile
 
 /**
@@ -56,7 +56,7 @@ fun SettingsScreen(
         ui.error?.let { message ->
             item(key = "error") {
                 Text(
-                    text = LocalUiCopy.current.render(message),
+                    text = message.text(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(

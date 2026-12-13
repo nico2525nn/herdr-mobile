@@ -61,6 +61,8 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
         .map(str::to_string)
 }
 
+// The error is the response a handler returns as is; boxing it buys nothing.
+#[allow(clippy::result_large_err)]
 fn check_auth(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     // No token configured = open loopback daemon. The production path reaches
     // the daemon only through an SSH tunnel (key/password auth at the SSH
@@ -106,9 +108,7 @@ fn core_error(error: anyhow::Error) -> Response {
         api_error(StatusCode::CONFLICT, "terminal_state", message)
     } else if message.contains("unavailable") {
         api_error(StatusCode::NOT_IMPLEMENTED, "unavailable", message)
-    } else if message.contains("timed out") || message.contains("went idle") {
-        api_error(StatusCode::SERVICE_UNAVAILABLE, "daemon_unavailable", message)
-    } else if message.contains("cannot connect to herdr-core socket") {
+    } else if message.contains("timed out") || message.contains("went idle") || message.contains("cannot connect to herdr-core socket") {
         api_error(StatusCode::SERVICE_UNAVAILABLE, "daemon_unavailable", message)
     } else {
         api_error(StatusCode::BAD_GATEWAY, "core_error", message)
@@ -119,9 +119,7 @@ fn rex_error(error: anyhow::Error) -> Response {
     let message = format!("{error:#}");
     if message.contains("not_found") {
         api_error(StatusCode::NOT_FOUND, "not_found", message)
-    } else if message.contains("daemon_unavailable") || message.contains("cannot connect to rex") {
-        api_error(StatusCode::SERVICE_UNAVAILABLE, "daemon_unavailable", message)
-    } else if message.contains("timed out") {
+    } else if message.contains("daemon_unavailable") || message.contains("cannot connect to rex") || message.contains("timed out") {
         api_error(StatusCode::SERVICE_UNAVAILABLE, "daemon_unavailable", message)
     } else if message.contains("bad_request") {
         api_error(StatusCode::BAD_REQUEST, "bad_request", message)
@@ -1301,20 +1299,11 @@ async fn terminal_ws(
         return e;
     }
     if selected_backend(&state, &headers) == crate::config::Backend::Rex {
-        let cols = query.get("cols").and_then(|value| value.parse::<u32>().ok()).unwrap_or(90).clamp(20, 400);
-        let rows = query.get("rows").and_then(|value| value.parse::<u32>().ok()).unwrap_or(30).clamp(5, 200);
-        let history = query
-            .get("history")
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(crate::rex::terminal::DEFAULT_HISTORY_ROWS)
-            .clamp(0, 1_000_000);
-        let snapshot_ok = query.get("prelude").map(|value| value == "snapshot").unwrap_or(false);
-        let compress = query.get("compress").map(|value| value == "zstd").unwrap_or(false);
-        let side_images = query.get("images").map(|value| value == "webp").unwrap_or(false);
+        let attach = crate::rex::terminal::Attach::from_query(&query);
         let rex = state.rex.clone();
         let block = pane_id.clone();
         return ws.on_upgrade(move |socket| async move {
-            if let Err(error) = crate::rex::terminal::bridge(socket, rex, block.clone(), cols, rows, history, snapshot_ok, compress, side_images).await {
+            if let Err(error) = crate::rex::terminal::bridge(socket, rex, block.clone(), attach).await {
                 warn!("rex terminal bridge for {block} ended: {error:#}");
             }
         });

@@ -396,7 +396,7 @@ impl TerminalRegistry {
             let herdr = self.herdr.clone();
             let registry = Arc::clone(self);
             tokio::spawn(async move {
-                run_session(&registry, runner_session, herdr, takeover, cols, rows, input_rx, restore_rx).await;
+                run_session(&registry, runner_session, herdr, takeover, (cols, rows), input_rx, restore_rx).await;
             });
             guard.insert(pane_id, session.clone());
             return Ok(session);
@@ -429,8 +429,7 @@ async fn run_session(
     session: Arc<TerminalSession>,
     herdr: HerdrClient,
     takeover: bool,
-    cols: u32,
-    rows: u32,
+    (cols, rows): (u32, u32),
     mut input_rx: mpsc::Receiver<SessionCommand>,
     mut restore_rx: mpsc::Receiver<RestoreViewport>,
 ) {
@@ -599,8 +598,8 @@ async fn run_session(
                             _ => false,
                         };
                         let mut block_page_keys = false;
-                        if !host_handled {
-                            if matches!(action, ScrollAction::PageKey { .. }) {
+                        if !host_handled
+                            && matches!(action, ScrollAction::PageKey { .. }) {
                                 let fresh = shell_probe
                                     .filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(1));
                                 let is_shell = match fresh {
@@ -621,7 +620,6 @@ async fn run_session(
                                 };
                                 block_page_keys = is_shell;
                             }
-                        }
                         if !host_handled && !block_page_keys
                             && or_shutdown!(terminal_io(child.send_scroll(action))).is_err()
                         {
@@ -849,17 +847,18 @@ async fn run_bridge_inner(
         "historyTruncated": prelude.history_truncated,
         "historyError": prelude.history_error,
         "visibleOk": prelude.visible_ok,
+        "ping": true,
     });
     sink.send(Message::Text(ready.to_string().into()))
         .await
         .context("terminal socket broke before ready")?;
-    if !prelude.bytes.is_empty() {
-        if sink.send(Message::Binary(prelude.bytes.into())).await.is_err() {
+    if !prelude.bytes.is_empty()
+        && sink.send(Message::Binary(prelude.bytes.into())).await.is_err() {
             return Ok(());
         }
-    }
 
     let input_tx = session.input_tx.clone();
+    let (pong_tx, mut pong_rx) = mpsc::unbounded_channel::<String>();
     // Client → child traffic. Returns a close reason when the bridge should stop pulling
     // frames, or None when the socket itself ended.
     let pump_client = async {
@@ -872,6 +871,10 @@ async fn run_bridge_inner(
                     }
                 }
                 Message::Text(text) => {
+                    if let Some(pong) = pong_for(&text) {
+                        let _ = pong_tx.send(pong);
+                        continue;
+                    }
                     if !handle_client_text(&text, &input_tx, rows).await {
                         // Client asked for `release`: stop pulling; the single
                         // Release for this bridge goes out from the RAII guard at
@@ -907,6 +910,7 @@ async fn run_bridge_inner(
                                 "type": "ready", "paneId": pane_id,
                                 "cols": cols, "rows": rows,
                                 "encoding": "ansi", "resumed": resumed,
+                                "ping": true,
                             });
                             if sink.send(Message::Text(ready.to_string().into())).await.is_err() {
                                 break;
@@ -924,6 +928,11 @@ async fn run_bridge_inner(
                             break;
                         }
                         Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                Some(pong) = pong_rx.recv() => {
+                    if sink.send(Message::Text(pong.into())).await.is_err() {
+                        break;
                     }
                 }
                 closed = closed_rx.recv() => {
@@ -965,6 +974,18 @@ async fn run_bridge_inner(
     Ok(())
 }
 
+
+/// `{"type":"ping","id":N}` → `{"type":"pong","id":N}`, else `None`. The
+/// phone pings only after input it sent went unanswered for a moment, so a
+/// quiet pane costs no traffic; the pong proves the link still carries bytes.
+pub fn pong_for(text: &str) -> Option<String> {
+    if !text.contains("\"ping\"") {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    (value.get("type")?.as_str()? == "ping")
+        .then(|| serde_json::json!({"type": "pong", "id": value.get("id").cloned().unwrap_or(serde_json::Value::Null)}).to_string())
+}
 
 fn base64_decode(text: &str) -> anyhow::Result<Vec<u8>> {
     use base64::Engine;
@@ -1303,6 +1324,13 @@ mod tests {
     /// decrements once, and only the last bridge over a session wakes run_session
     /// and marks it closing. This test exercises the REAL guard, not a copy —
     /// if the production Drop breaks, this goes red.
+    #[test]
+    fn a_ping_gets_its_pong_and_nothing_else_does() {
+        assert_eq!(pong_for(r#"{"type":"ping","id":7}"#).as_deref(), Some(r#"{"id":7,"type":"pong"}"#));
+        assert_eq!(pong_for(r#"{"type":"resize","cols":80,"rows":24}"#), None);
+        assert_eq!(pong_for(r#"{"type":"input.text","text":"\"ping\""}"#), None);
+    }
+
     #[test]
     fn bridge_guard_last_only_releases() {
         let session = test_session(2);

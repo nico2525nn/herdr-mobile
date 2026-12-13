@@ -8,7 +8,7 @@ coding agents, tmux sessions and tabs — from a phone.
 Herdr on Linux is the single source of truth. This app never reimplements session state:
 it shows state, opens a terminal stream only on demand, and sends input back.
 
-**Latest release:** [v3.0.0](https://github.com/nico2525nn/herdr-mobile/releases/tag/v3.0.0) —
+**Latest release:** [v3.0.1](https://github.com/nico2525nn/herdr-mobile/releases/tag/v3.0.1) —
 Rex backend (beta), compressed terminal streams, in-app daemon update.
 
 ## Screenshots
@@ -172,7 +172,8 @@ Full checklist (tag before build, checksum, installer, `gh release create`):
 
 ## Status
 
-v3.0.0 is the current stable release: the Rex backend (beta), zstd-compressed
+v3.0.1 is the current stable release: the Rex backend (beta), zstd-compressed
 Rex streams with on-screen images sent as WebP and cached for a day, and
-daemon updates from Settings. See [CHANGELOG.md](CHANGELOG.md). The English-UI design screenshots are in
+daemon updates from Settings; 3.0.1 shows link trouble as a pill over the
+terminal. See [CHANGELOG.md](CHANGELOG.md). The English-UI design screenshots are in
 [docs/images/ui-redesign/after](docs/images/ui-redesign/after).

@@ -76,6 +76,18 @@ internal sealed interface RexRecord {
 
 internal data class RexImage(val id: Int, val hash: String, val width: Int, val height: Int)
 
+/** The daemon's `ready` says it answers `{"type":"ping"}` with a pong. */
+internal fun isPingReady(text: String): Boolean {
+    if (!text.contains("\"ping\"")) return false
+    val obj = try {
+        HerdrJson.parseToJsonElement(text).jsonObject
+    } catch (_: Exception) {
+        return false
+    }
+    return (obj["type"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull == "ready" &&
+        (obj["ping"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+}
+
 /** The daemon's `ready` says every binary frame from here on is zstd. */
 internal fun isZstdReady(text: String): Boolean {
     if (!text.contains("\"compression\"")) return false
@@ -123,7 +135,9 @@ internal fun parseRexRecord(text: String): RexRecord? {
 private fun rexImage(obj: kotlinx.serialization.json.JsonObject): RexImage? {
     fun text(key: String) = (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
     val id = text("id")?.toIntOrNull() ?: return null
-    val hash = text("hash") ?: return null
+    // Lowercase hex only: it names a cache file and goes back in `images_want`.
+    val hash = text("hash")?.takeIf { hash -> hash.length in 1..64 && hash.all { it in '0'..'9' || it in 'a'..'f' } }
+        ?: return null
     val width = text("width")?.toIntOrNull()?.takeIf { it in 1..16_384 } ?: return null
     val height = text("height")?.toIntOrNull()?.takeIf { it in 1..16_384 } ?: return null
     return RexImage(id, hash, width, height)

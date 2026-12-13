@@ -43,6 +43,7 @@ run() {
 
 gradle_tests() { ./gradlew test :terminal-ghostty:assembleDebug :core-network:assembleDebug --offline --console=plain; }
 cargo_tests()  { ( cd daemon && cargo test --release --offline ); }
+cargo_lint()   { ( cd daemon && cargo clippy --release --offline --all-targets -- -D warnings ); }
 
 run "JVM unit tests + native build" gradle_tests
 # Runs after the Gradle build so the native libraries exist.
@@ -50,6 +51,12 @@ run "JNI symbols" ./tools/check-jni.sh
 
 if command -v cargo >/dev/null 2>&1; then
   run "daemon tests (cargo test --release --offline)" cargo_tests
+  if cargo clippy --version >/dev/null 2>&1; then
+    run "daemon lint (cargo clippy -D warnings)" cargo_lint
+  else
+    record SKIP "daemon lint: clippy is not installed"
+    SKIPPED=$((SKIPPED + 1))
+  fi
 else
   record SKIP "daemon tests: cargo is not on PATH"
   SKIPPED=$((SKIPPED + 1))

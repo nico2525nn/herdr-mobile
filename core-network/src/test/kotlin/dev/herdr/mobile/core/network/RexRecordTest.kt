@@ -24,6 +24,13 @@ class RexRecordTest {
     }
 
     @Test
+    fun onlyAReadyThatSaysSoEnablesPings() {
+        assertTrue(isPingReady("""{"type":"ready","paneId":"w1:p1","cols":0,"ping":true}"""))
+        assertFalse(isPingReady("""{"type":"ready","paneId":"w1:p1","cols":0}"""))
+        assertFalse(isPingReady("""{"type":"pong","ping":true}"""))
+    }
+
+    @Test
     fun onlyAZstdReadyTurnsDecodingOn() {
         assertTrue(isZstdReady("""{"type":"ready","paneId":"b","cols":0,"compression":"zstd"}"""))
         assertFalse(isZstdReady("""{"type":"ready","paneId":"b","cols":0}"""))
