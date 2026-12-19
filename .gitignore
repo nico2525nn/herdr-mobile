@@ -22,3 +22,8 @@ __pycache__/
 AGENTS.md
 docs/plan.md
 docs/herdr-issue-resize-restore-draft.md
+
+# libghostty-vt prebuilt libraries (tools/build-libghostty.sh)
+terminal-ghostty/vendor/*/libghostty-vt.a
+daemon/vendor/libghostty-vt/*/libghostty-vt.a
+.libghostty-vt-*.stamp

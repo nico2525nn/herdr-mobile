@@ -41,6 +41,9 @@ run() {
   fi
 }
 
+# Vendored libghostty-vt is not in git; build it once (no-op when current).
+./tools/build-libghostty.sh
+
 gradle_tests() { ./gradlew test :terminal-ghostty:assembleDebug :core-network:assembleDebug --offline --console=plain; }
 cargo_tests()  { ( cd daemon && cargo test --release --offline ); }
 cargo_lint()   { ( cd daemon && cargo clippy --release --offline --all-targets -- -D warnings ); }

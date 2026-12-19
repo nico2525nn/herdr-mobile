@@ -8,6 +8,7 @@ One signed APK per ABI. Never build or attach a universal APK.
    version/date; update the release notes.
 2. **Verify the source.**
    ```bash
+   tools/build-libghostty.sh   # vendored libghostty-vt is not in git
    ./gradlew test --offline
    ./gradlew :app:lintDebug --offline
    tools/check.sh

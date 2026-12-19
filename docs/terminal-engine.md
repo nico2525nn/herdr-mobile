@@ -12,8 +12,8 @@ library `SagerNet/libghostty-android`, ported to the 1.0 C API
 - Modes are authoritative: alt screen, mouse tracking, keypad/cursor keys and
   bracketed paste are queried through the C API, so scrolling, key encoding and
   paste routing are decisions, not heuristics.
-- ABI-stable C library: vendored `libghostty-vt.a` per ABI (arm64-v8a,
-  armeabi-v7a, x86, x86_64) with headers; upgrades are a header/lib swap plus the drift fixes
+- ABI-stable C library: `libghostty-vt.a` per ABI (arm64-v8a,
+  armeabi-v7a, x86, x86_64) built by `tools/build-libghostty.sh`, headers in git; upgrades are a header swap plus a script version bump and the drift fixes
   documented below.
 
 ## Attach model (important)
@@ -102,16 +102,22 @@ late, and the terminal flashed empty on every switch.
 
 ## Vendor + upgrade notes
 
-- `terminal-ghostty/vendor/include` + `vendor/<abi>/libghostty-vt.a` are built
-  from the **release tarball** `libghostty-vt-1.1.0.tar.gz` (minisign-verified
-  against Ghostty's published key, as is `libghostty-vt-1.1.0-deps.tar.gz`) with
-  Zig 0.17.1, offline, each target in a fresh empty `ZIG_GLOBAL_CACHE_DIR`:
-  `zig build --system ../libghostty-vt-1.1.0-deps -Doptimize=ReleaseFast -Dtarget=<abi>-linux-android -Dcpu=baseline`
-  (`vendor/include` is the tarball's `include/`, which also carries `ghostty.h`
-  and `module.modulemap`)
-  (the four targets are `aarch64-linux-android`, `arm-linux-androideabi`,
-  `x86-linux-android`, `x86_64-linux-android`). Android requires 16 KB page
-  alignment; CMake passes `-Wl,-z,max-page-size=16384`.
+- The prebuilt `libghostty-vt.a` files are **not tracked in git**. Run
+  `tools/build-libghostty.sh` once after cloning (and after a version bump):
+  it downloads the **release tarball** `libghostty-vt-1.1.0.tar.gz` and
+  `libghostty-vt-1.1.0-deps.tar.gz` from `release.files.ghostty.org`,
+  verifies `SHA256SUMS` (and minisign against Ghostty's published key when
+  minisign is installed), and builds all six targets (the four Android ABIs
+  `aarch64-linux-android`, `arm-linux-androideabi`, `x86-linux-android`,
+  `x86_64-linux-android`, plus `aarch64-linux-gnu` and `x86_64-linux-gnu`
+  for the daemon) with Zig 0.17.1, offline, each target in a fresh empty
+  `ZIG_GLOBAL_CACHE_DIR`:
+  `zig build --system ../libghostty-vt-1.1.0-deps -Doptimize=ReleaseFast -Dtarget=<target> -Dcpu=baseline`.
+  Zig itself is fetched from ziglang.org (checksum from the official
+  `index.json`) when no matching zig is on PATH. `terminal-ghostty/vendor/include`
+  stays in git; it is the tarball's `include/`, which also carries `ghostty.h`
+  and `module.modulemap`. Android requires 16 KB page alignment; CMake
+  passes `-Wl,-z,max-page-size=16384`.
 - 1.1.0 is additive for this client: win32 input mode (`GHOSTTY_MODE_WIN32_INPUT`,
   `GhosttyKeyEventWin32`, `GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT`) and two terminal
   data keys (`MOUSE_SHIFT_CAPTURE`, `MODIFY_OTHER_KEYS_STATE_2`). No JNI or

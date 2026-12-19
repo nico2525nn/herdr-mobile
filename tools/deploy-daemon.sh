@@ -138,7 +138,9 @@ for f in Cargo.toml Cargo.lock build.rs; do
   [ -f "$ROOT/daemon/$f" ] && cp "$ROOT/daemon/$f" "$WORK/daemon/$f"
 done
 # The static libghostty-vt the Rex bridge links (build.rs); without it the
-# build succeeds but Rex panes answer "unavailable".
+# build succeeds but Rex panes answer "unavailable". It is not in git:
+# build it from the official release tarball when missing.
+"$ROOT/tools/build-libghostty.sh"
 if [ -d "$ROOT/daemon/vendor" ]; then
   mkdir -p "$WORK/daemon/vendor"
   rsync -a --delete "$ROOT/daemon/vendor/" "$WORK/daemon/vendor/"

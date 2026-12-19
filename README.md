@@ -34,6 +34,7 @@ Keys, passwords and tokens live in the Android Keystore. An unknown SSH host key
 ## Development
 
 ```bash
+tools/build-libghostty.sh        # once: build vendored libghostty-vt (not in git)
 ./gradlew :app:assembleDebug --offline
 tools/check.sh                    # JVM tests, native build, JNI, cargo test, clippy
 SERIAL=emulator-5556 tools/ci.sh  # isolated device smoke
