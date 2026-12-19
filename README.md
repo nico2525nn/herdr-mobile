@@ -10,11 +10,12 @@ Android client for watching and driving [Herdr](https://herdr.dev) workspaces (c
 
 ## Data use
 
+For the same terminal output over SSH, the phone receives 10–19% of the bytes plain SSH would send, depending on the workload.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/traffic-dark.svg">
   <img src="docs/images/traffic-light.svg" width="680" alt="Bytes received for the same terminal output over SSH: Herdr Mobile 3.0 needs 10-19% of plain SSH">
 </picture>
-
 
 ## Setup
 
