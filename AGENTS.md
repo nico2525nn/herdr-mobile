@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Android client (Kotlin/Compose, vendored libghostty) plus a Rust daemon (`daemon/`) for [Herdr](https://herdr.dev) and Rex on a remote Linux host. Herdr stays the source of truth. Trust source, `docs/terminal-engine.md`, `docs/rex-backend-design.md` and `CHANGELOG.md` over comments and `plan.md`.
+Android client (Kotlin/Compose, vendored libghostty) plus a Rust daemon (`daemon/`) for [Herdr](https://herdr.dev) and Rex on a remote Linux host. Herdr stays the source of truth. Trust source, `docs/terminal-engine.md`, `docs/rex-backend-design.md` and `CHANGELOG.md` over comments and `docs/plan.md`.
 
 ## Non-negotiables
 

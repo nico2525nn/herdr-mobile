@@ -15,7 +15,6 @@ Android client for watching and driving [Herdr](https://herdr.dev) workspaces (c
   <img src="docs/images/traffic-light.svg" width="680" alt="Bytes received for the same terminal output over SSH: Herdr Mobile 3.0 needs 10-19% of plain SSH">
 </picture>
 
-A terminal stream opens only for the pane on screen, so real use costs less still.
 
 ## Setup
 
