@@ -38,4 +38,4 @@ tools/check.sh                    # JVM tests, native build, JNI, cargo test, cl
 SERIAL=emulator-5556 tools/ci.sh  # isolated device smoke
 ```
 
-Rules for contributors and agents: [AGENTS.md](AGENTS.md). Releases: [docs/release.md](docs/release.md). History: [CHANGELOG.md](CHANGELOG.md).
+Releases: [docs/release.md](docs/release.md). History: [CHANGELOG.md](CHANGELOG.md).

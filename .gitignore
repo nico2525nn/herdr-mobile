@@ -17,3 +17,8 @@ __pycache__/
 # OS
 .DS_Store
 .kotlin/
+
+# Local agent/working notes (not published)
+AGENTS.md
+docs/plan.md
+docs/herdr-issue-resize-restore-draft.md
