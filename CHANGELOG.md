@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.0.2 — 2026-12-22
+
+versionCode 114.
 
 - Daemon: a panic while a lock is held no longer breaks everything that uses that lock until a restart. Tokio keeps the process alive after a task panics, so the poisoned lock failed every later caller. All locks now go through `sync.rs`, which recovers the value.
 - Daemon: Herdr Core frame headers and the Rex welcome are parsed from fixed-size arrays, without `expect`. Failed Rex resizes, disowns and location refreshes are logged.

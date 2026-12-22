@@ -2,7 +2,7 @@
 
 Android client for watching and driving [Herdr](https://herdr.dev) workspaces (coding agents, shells, tabs) from a phone. Herdr on Linux stays the source of truth: Home shows status, and a terminal stream opens only for the pane on screen.
 
-**Latest release:** [v3.0.1](https://github.com/nico2525nn/herdr-mobile/releases/latest)
+**Latest release:** [v3.0.2](https://github.com/nico2525nn/herdr-mobile/releases/latest)
 
 | Home | Terminal | Settings |
 |:---:|:---:|:---:|
