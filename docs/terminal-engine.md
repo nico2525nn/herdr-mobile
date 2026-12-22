@@ -111,7 +111,8 @@ late, and the terminal flashed empty on every switch.
   `aarch64-linux-android`, `arm-linux-androideabi`, `x86-linux-android`,
   `x86_64-linux-android`, plus `aarch64-linux-gnu` and `x86_64-linux-gnu`
   for the daemon) with Zig 0.17.1, offline, each target in a fresh empty
-  `ZIG_GLOBAL_CACHE_DIR`:
+  `ZIG_GLOBAL_CACHE_DIR`. Name targets to build only those; CI builds one per
+  job and caches it until the script changes:
   `zig build --system ../libghostty-vt-1.1.0-deps -Doptimize=ReleaseFast -Dtarget=<target> -Dcpu=baseline`.
   Zig itself is fetched from ziglang.org (checksum from the official
   `index.json`) when no matching zig is on PATH. `terminal-ghostty/vendor/include`

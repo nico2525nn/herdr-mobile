@@ -97,8 +97,25 @@ if [ "$installed" -eq 0 ]; then
         fi
     done
     [ -n "$src" ] || die "source archive layout is unexpected"
+    # The Rex backend links libghostty-vt, which the source does not carry.
+    host="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+    lib="$src/daemon/vendor/libghostty-vt/$host/libghostty-vt.a"
+    without_rex=""
+    if [ ! -f "$lib" ] && [ -f "$src/tools/build-libghostty.sh" ]; then
+        case "$host" in
+            x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu)
+                say "building libghostty-vt (several minutes)"
+                bash "$src/tools/build-libghostty.sh" "${host%%-*}-linux-gnu" ||
+                    warn "libghostty-vt build failed"
+                ;;
+        esac
+    fi
+    if [ ! -f "$lib" ]; then
+        warn "no libghostty-vt for ${host:-this platform}: this daemon will not support Rex (Herdr is unaffected)"
+        without_rex=1
+    fi
     # The tag names the release for the in-app daemon update (no .git here).
-    ( cd "$src/daemon" && HERDR_MOBILE_RELEASE="$VERSION" cargo build --release )
+    ( cd "$src/daemon" && HERDR_MOBILE_WITHOUT_REX="$without_rex" HERDR_MOBILE_RELEASE="$VERSION" cargo build --release )
     install -d "$PREFIX/bin"
     install -m 0755 "$src/daemon/target/release/herdr-mobile-daemon" "$BIN"
 fi

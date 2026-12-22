@@ -4,11 +4,14 @@
 # once after cloning (and after a version bump) before building the app
 # or the daemon.
 #
-#   tools/build-libghostty.sh [--force]
+#   tools/build-libghostty.sh [--force] [zig-target...]
+#
+# With no target it builds all six; name targets to build only those, e.g.
+# `tools/build-libghostty.sh x86_64-linux-gnu` for a Linux x86_64 daemon.
 #
 # Downloads libghostty-vt and its deps tarball from
 # release.files.ghostty.org, verifies SHA256SUMS (and minisign when
-# available), and builds all six targets with Zig 0.17.1, offline,
+# available), and builds with Zig 0.17.1, offline,
 # each in a fresh ZIG_GLOBAL_CACHE_DIR. Zig is fetched from ziglang.org
 # (checksum from the official index.json) when no matching zig is on PATH.
 # Already-built libraries for the pinned version are left alone unless
@@ -23,7 +26,14 @@ BASE_URL="https://release.files.ghostty.org/libghostty-vt/${VERSION}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/herdr-mobile/libghostty-vt-${VERSION}"
 FORCE=0
-[[ "${1:-}" == "--force" ]] && FORCE=1
+WANTED=()
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=1 ;;
+    -*) echo "unknown option: $arg" >&2; exit 2 ;;
+    *) WANTED+=("$arg") ;;
+  esac
+done
 
 # destination path (relative to repo root) : zig target
 TARGETS=(
@@ -35,16 +45,37 @@ TARGETS=(
   "daemon/vendor/libghostty-vt/x86_64-unknown-linux-gnu/libghostty-vt.a:x86_64-linux-gnu"
 )
 STAMP="${ROOT}/.libghostty-vt-${VERSION}.stamp"
+# Targets built so far (one per line); a later run skips them. The stamp
+# replaces it once every target is built.
+PARTIAL="${STAMP}.partial"
 
-if [[ $FORCE -eq 0 && -f "$STAMP" ]]; then
-  missing=0
-  for entry in "${TARGETS[@]}"; do
-    [[ -f "${ROOT}/${entry%%:*}" ]] || missing=1
-  done
-  if [[ $missing -eq 0 ]]; then
-    echo "libghostty-vt ${VERSION} already built (use --force to rebuild)"
-    exit 0
+target_known() {
+  local entry
+  for entry in "${TARGETS[@]}"; do [[ "${entry##*:}" == "$1" ]] && return 0; done
+  return 1
+}
+target_built() { # <entry>
+  [[ -f "${ROOT}/${1%%:*}" ]] || return 1
+  [[ -f "$STAMP" ]] || grep -qxF "${1##*:}" "$PARTIAL" 2>/dev/null
+}
+
+for target in ${WANTED[@]+"${WANTED[@]}"}; do
+  target_known "$target" || {
+    echo "unknown target: $target (known: ${TARGETS[*]##*:})" >&2
+    exit 2
+  }
+done
+
+TODO=()
+for entry in "${TARGETS[@]}"; do
+  if (( ${#WANTED[@]} )) && [[ " ${WANTED[*]} " != *" ${entry##*:} "* ]]; then
+    continue
   fi
+  if (( FORCE )) || ! target_built "$entry"; then TODO+=("$entry"); fi
+done
+if (( ${#TODO[@]} == 0 )); then
+  echo "libghostty-vt ${VERSION} already built (use --force to rebuild)"
+  exit 0
 fi
 
 mkdir -p "$CACHE"
@@ -103,7 +134,7 @@ echo "== using $("$ZIG" version) ($ZIG)"
 [[ -d "libghostty-vt-${VERSION}" ]] || tar xzf "libghostty-vt-${VERSION}.tar.gz"
 [[ -d "libghostty-vt-${VERSION}-deps" ]] || tar xzf "libghostty-vt-${VERSION}-deps.tar.gz"
 
-for entry in "${TARGETS[@]}"; do
+for entry in "${TODO[@]}"; do
   dest="${ROOT}/${entry%%:*}"
   target="${entry##*:}"
   out="${CACHE}/out-${target}"
@@ -121,7 +152,15 @@ for entry in "${TARGETS[@]}"; do
   mkdir -p "$(dirname "$dest")"
   cp "$built" "$dest"
   echo "   -> ${entry%%:*} ($(stat -c%s "$dest") bytes)"
+  target_built "$entry" || echo "$target" >> "$PARTIAL"
 done
 
+for entry in "${TARGETS[@]}"; do
+  target_built "$entry" || {
+    echo "libghostty-vt ${VERSION} built for: ${TODO[*]##*:}"
+    exit 0
+  }
+done
 touch "$STAMP"
+rm -f "$PARTIAL"
 echo "libghostty-vt ${VERSION} built for all targets"

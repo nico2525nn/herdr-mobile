@@ -22,6 +22,8 @@ interface RexImageSource {
     fun decode(webp: ByteArray, width: Int, height: Int): ByteArray?
 }
 
+private const val TAG = "HerdrImages"
+
 /**
  * Disk cache under [dir]: an entry lives [ttlMs] after it was written (a day
  * by default), and the oldest go first once the total passes [maxBytes].
@@ -41,7 +43,9 @@ class DiskRexImageCache(
             file.delete()
             return null
         }
-        return runCatching { file.readBytes() }.getOrNull()
+        return runCatching { file.readBytes() }
+            .onFailure { android.util.Log.w(TAG, "image cache read failed", it) }
+            .getOrNull()
     }
 
     @Synchronized
@@ -52,7 +56,7 @@ class DiskRexImageCache(
             val temp = File(dir, "$hash.tmp")
             temp.writeBytes(webp)
             if (!temp.renameTo(file)) temp.delete()
-        }
+        }.onFailure { android.util.Log.w(TAG, "image cache write failed", it) }
         prune()
     }
 

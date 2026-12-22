@@ -50,32 +50,11 @@ class EventSocket(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val element = try {
-                    HerdrJson.parseToJsonElement(text)
-                } catch (_: Exception) {
-                    return
-                }
-                val obj = element as? kotlinx.serialization.json.JsonObject ?: return
-                // Never let a shape error escape the OkHttp callback: that
-                // kills the whole events stream. `jsonPrimitive` is a cast,
-                // not a safe accessor.
-                val type = (obj["type"] as? JsonPrimitive)?.contentOrNull ?: return
-                val seq = (obj["seq"] as? JsonPrimitive)?.longOrNull ?: return
-                if (type == SemanticEvent.TYPE_STREAM_READY) {
-                    if (trySend(Signal.Ready(seq)).isFailure) {
-                        webSocket.close(1008, "events_lost")
-                    }
-                } else {
-                    val event = try {
-                        HerdrJson.decodeFromJsonElement(SemanticEvent.serializer(), obj)
-                    } catch (_: Exception) {
-                        return
-                    }
-                    if (trySend(Signal.Event(event)).isFailure) {
-                        // Dropping a semantic event would lose a short DONE.
-                        // Close instead; the reconnect refetches the snapshot.
-                        webSocket.close(1008, "events_lost")
-                    }
+                val signal = eventSignal(text) ?: return
+                if (trySend(signal).isFailure) {
+                    // Dropping a semantic event would lose a short DONE.
+                    // Close instead; the reconnect refetches the snapshot.
+                    webSocket.close(1008, "events_lost")
                 }
             }
 
@@ -110,4 +89,28 @@ class EventSocket(
     // silently dropped events under load (then every gap forced another
     // refetch). Keep a generous bounded buffer and let backpressure surface.
     }.buffer(capacity = 1024)
+}
+
+/**
+ * One `/v1/events` text frame as a signal, or null when it carries no `seq`.
+ * Never throws: a shape error escaping the OkHttp callback kills the stream
+ * (`jsonPrimitive` is a cast, not a safe accessor). An event this build
+ * cannot decode still takes its seq, as `snapshot.required`: dropping it
+ * would leave the state stale until the next event or tick.
+ */
+internal fun eventSignal(text: String): EventSocket.Signal? {
+    val obj = try {
+        HerdrJson.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject
+    } catch (_: Exception) {
+        null
+    } ?: return null
+    val type = (obj["type"] as? JsonPrimitive)?.contentOrNull ?: return null
+    val seq = (obj["seq"] as? JsonPrimitive)?.longOrNull ?: return null
+    if (type == SemanticEvent.TYPE_STREAM_READY) return EventSocket.Signal.Ready(seq)
+    val event = try {
+        HerdrJson.decodeFromJsonElement(SemanticEvent.serializer(), obj)
+    } catch (_: Exception) {
+        SemanticEvent(seq = seq, type = SemanticEvent.TYPE_SNAPSHOT_REQUIRED)
+    }
+    return EventSocket.Signal.Event(event)
 }

@@ -67,6 +67,18 @@ class SettingsViewModel(
         }
     }
 
+    /**
+     * Best effort: the profile no longer points at the secret either way, but
+     * a delete that fails leaves it in the Keystore, so it is logged, and
+     * leaving the screen does not cut it short.
+     */
+    private suspend fun discardSecret(delete: suspend () -> Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            runCatching { delete() }
+                .onFailure { android.util.Log.w("HerdrSettings", "deleting a replaced secret failed", it) }
+        }
+    }
+
     private fun clearSaveError() {
         if (_ui.value.error != null) _ui.value = _ui.value.copy(error = null)
     }
@@ -234,19 +246,19 @@ class SettingsViewModel(
                 if (isNew) repository.addProfile(merged) else repository.updateProfile(merged)
             }.onSuccess {
                 if (passwordChanged && oldPassword != null && oldPassword != newPassword) {
-                    runCatching { repository.deleteSshPassword(oldPassword) }
+                    discardSecret { repository.deleteSshPassword(oldPassword) }
                 }
                 if (tokenChanged && oldToken != null && oldToken != newToken) {
-                    runCatching { repository.deleteBearerToken(oldToken) }
+                    discardSecret { repository.deleteBearerToken(oldToken) }
                 }
                 if (keyChanged && oldKey != null && oldKey != newKey) {
-                    runCatching { repository.deletePrivateKey(oldKey) }
+                    discardSecret { repository.deletePrivateKey(oldKey) }
                 }
                 clearSaveError()
             }.onFailure { failure ->
-                newPassword?.let { runCatching { repository.deleteSshPassword(it) } }
-                newToken?.let { runCatching { repository.deleteBearerToken(it) } }
-                newKey?.let { runCatching { repository.deletePrivateKey(it) } }
+                newPassword?.let { discardSecret { repository.deleteSshPassword(it) } }
+                newToken?.let { discardSecret { repository.deleteBearerToken(it) } }
+                newKey?.let { discardSecret { repository.deletePrivateKey(it) } }
                 _ui.value = _ui.value.copy(error = saveFailed(failure))
             }
             }

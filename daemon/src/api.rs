@@ -1,3 +1,4 @@
+use crate::sync::MutexExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -231,8 +232,8 @@ async fn snapshot(State(state): State<AppState>, headers: HeaderMap) -> Response
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.snapshot().await {
             Ok(snapshot) => {
-                let focus = state.core_focus.lock().ok().and_then(|focus| focus.clone());
-                let read = state.core_read.lock().map(|read| read.clone()).unwrap_or_default();
+                let focus = state.core_focus.lock_or_recover().clone();
+                let read = state.core_read.lock_or_recover().clone();
                 Json(crate::herdrcore::translate_snapshot(
                     snapshot.seq, &snapshot.terminals, snapshot.version, focus.as_ref(), &read,
                 )).into_response()
@@ -279,8 +280,8 @@ async fn workspaces(State(state): State<AppState>, headers: HeaderMap) -> Respon
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.snapshot().await {
             Ok(core) => {
-                let focus = state.core_focus.lock().ok().and_then(|focus| focus.clone());
-                let read = state.core_read.lock().map(|read| read.clone()).unwrap_or_default();
+                let focus = state.core_focus.lock_or_recover().clone();
+                let read = state.core_read.lock_or_recover().clone();
                 let snapshot = crate::herdrcore::translate_snapshot(
                     core.seq, &core.terminals, core.version, focus.as_ref(), &read,
                 );
@@ -323,8 +324,8 @@ async fn panes(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if selected_backend(&state, &headers) == crate::config::Backend::Core {
         return match state.core.snapshot().await {
             Ok(core) => {
-                let focus = state.core_focus.lock().ok().and_then(|focus| focus.clone());
-                let read = state.core_read.lock().map(|read| read.clone()).unwrap_or_default();
+                let focus = state.core_focus.lock_or_recover().clone();
+                let read = state.core_read.lock_or_recover().clone();
                 let snapshot = crate::herdrcore::translate_snapshot(
                     core.seq, &core.terminals, core.version, focus.as_ref(), &read,
                 );
@@ -365,7 +366,8 @@ async fn panes(State(state): State<AppState>, headers: HeaderMap) -> Response {
 /// pane clears any old mark; focusing a done pane stores its completion
 /// identity so only that completion is presented as idle.
 fn record_core_read(state: &AppState, terminal: &Value, pane_id: &str) {
-    if let Ok(mut read) = state.core_read.lock() {
+    {
+        let mut read = state.core_read.lock_or_recover();
         match crate::herdrcore::CoreReadMark::for_terminal(terminal) {
             Some(mark) => {
                 read.insert(pane_id.to_owned(), mark);
@@ -412,9 +414,7 @@ async fn pane_focus(
             return api_error(StatusCode::NOT_FOUND, "not_found", format!("pane {pane_id} not found"));
         };
         record_core_read(&state, terminal, &focus.pane_id);
-        if let Ok(mut current) = state.core_focus.lock() {
-            *current = Some(focus);
-        }
+        *state.core_focus.lock_or_recover() = Some(focus);
         return (StatusCode::OK, Json(json!({"ok":true}))).into_response();
     }
     if let Err(error) = state.cache.herdr_client().pane_focus(&pane_id).await {
@@ -729,9 +729,7 @@ async fn tab_focus(
         };
         // Tab focus is navigation only; only the explicit pane focus is a
         // read-ack (a tab may be activated without the pane attaching).
-        if let Ok(mut current) = state.core_focus.lock() {
-            *current = Some(focus);
-        }
+        *state.core_focus.lock_or_recover() = Some(focus);
         return (StatusCode::OK, Json(json!({"ok":true}))).into_response();
     }
     match state.cache.herdr_client().tab_focus(&tab_id).await {
@@ -1327,9 +1325,7 @@ async fn terminal_ws(
             {
                 // Do NOT mark read here: the WebSocket may still fail to
                 // attach. The app's explicit pane-scoped focus is the ack.
-                if let Ok(mut current) = state.core_focus.lock() {
-                    *current = Some(focus);
-                }
+                *state.core_focus.lock_or_recover() = Some(focus);
             }
         }
         return ws.on_upgrade(move |socket| async move {

@@ -1,3 +1,4 @@
+use crate::sync::MutexExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -120,8 +121,7 @@ impl TerminalRegistry {
             // and broadcast has no replay.
             if session
                 .last_close_reason
-                .lock()
-                .expect("close reason poisoned")
+                .lock_or_recover()
                 .is_some()
             {
                 continue;
@@ -173,8 +173,7 @@ impl TerminalRegistry {
         let closed_rx = session.closed_tx.subscribe();
         let close_reason = session
             .last_close_reason
-            .lock()
-            .expect("close reason poisoned")
+            .lock_or_recover()
             .clone();
         if let Some(reason) = close_reason {
             let closed = serde_json::json!({"type": "closed", "reason": reason});
@@ -307,7 +306,7 @@ impl TerminalRegistry {
                 match guard.get(&pane_id).cloned() {
                     Some(session) => {
                         let closing = {
-                            let mut st = session.bridges.lock().expect("bridges poisoned");
+                            let mut st = session.bridges.lock_or_recover();
                             if st.closing {
                                 true
                             } else {
@@ -337,8 +336,7 @@ impl TerminalRegistry {
                 Some(Existing::Closing(session, mut closed_rx)) => {
                     if session
                         .last_close_reason
-                        .lock()
-                        .expect("close reason poisoned")
+                        .lock_or_recover()
                         .is_none()
                     {
                         let _ = tokio::time::timeout(
@@ -349,8 +347,7 @@ impl TerminalRegistry {
                     }
                     if session
                         .last_close_reason
-                        .lock()
-                        .expect("close reason poisoned")
+                        .lock_or_recover()
                         .is_none()
                     {
                         anyhow::bail!("terminal {pane_id} is still closing; retry");
@@ -442,8 +439,8 @@ async fn run_session(
             // the insert→remove window must not reuse this doomed session, and
             // a late joiner must not miss the already-sent attach_failed on a
             // broadcast channel that replays nothing.
-            session.bridges.lock().expect("bridges poisoned").closing = true;
-            *session.last_close_reason.lock().expect("close reason poisoned") =
+            session.bridges.lock_or_recover().closing = true;
+            *session.last_close_reason.lock_or_recover() =
                 Some("attach_failed".to_string());
             let _ = session.closed_tx.send("attach_failed".to_string());
             registry.remove(&pane_id, &session).await;
@@ -466,16 +463,16 @@ async fn run_session(
         Ok(Ok(Some(ChildRecord::Frame(bytes)))) => Some(bytes),
         Ok(Ok(Some(ChildRecord::Closed(reason)))) => {
             warn!("terminal controller for {pane_id} closed during attach: {reason}");
-            session.bridges.lock().expect("bridges poisoned").closing = true;
-            *session.last_close_reason.lock().expect("close reason poisoned") =
+            session.bridges.lock_or_recover().closing = true;
+            *session.last_close_reason.lock_or_recover() =
                 Some("attach_failed".to_string());
             let _ = session.closed_tx.send("attach_failed".to_string());
             registry.remove(&pane_id, &session).await;
             return;
         }
         Ok(Ok(None)) | Ok(Err(_)) => {
-            session.bridges.lock().expect("bridges poisoned").closing = true;
-            *session.last_close_reason.lock().expect("close reason poisoned") =
+            session.bridges.lock_or_recover().closing = true;
+            *session.last_close_reason.lock_or_recover() =
                 Some("attach_failed".to_string());
             let _ = session.closed_tx.send("attach_failed".to_string());
             registry.remove(&pane_id, &session).await;
@@ -484,8 +481,8 @@ async fn run_session(
         Err(_) => None,
     };
     if first_frame.is_none() && !child.is_alive() {
-        session.bridges.lock().expect("bridges poisoned").closing = true;
-        *session.last_close_reason.lock().expect("close reason poisoned") =
+        session.bridges.lock_or_recover().closing = true;
+        *session.last_close_reason.lock_or_recover() =
             Some("attach_failed".to_string());
         let _ = session.closed_tx.send("attach_failed".to_string());
         registry.remove(&pane_id, &session).await;
@@ -699,7 +696,7 @@ async fn run_session(
     // Teardown starts here on EVERY exit path (shutdown, child death, send
     // failure). Flip closing first so a racing attach() never reuses us while
     // the restore/kill below is still in flight.
-    session.bridges.lock().expect("bridges poisoned").closing = true;
+    session.bridges.lock_or_recover().closing = true;
     // Hand the viewport back before we go: the last restore request wins, so the pane does
     // not keep the phone's narrow grid after we detach. This runs on every exit path —
     // including when Herdr itself ended the controller (child death) — because the pane
@@ -755,7 +752,7 @@ async fn run_session(
         }
         child.kill().await;
     }
-    *session.last_close_reason.lock().expect("close reason poisoned") = Some(end_reason.clone());
+    *session.last_close_reason.lock_or_recover() = Some(end_reason.clone());
     let _ = session.closed_tx.send(end_reason.clone());
     registry.remove(&pane_id, &session).await;
     info!("terminal session for pane {pane_id} ended ({end_reason})");
@@ -784,8 +781,7 @@ impl Drop for BridgeGuard {
             let mut st = self
                 .session
                 .bridges
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .lock_or_recover();
             st.count = st.count.saturating_sub(1);
             if st.count == 0 {
                 // Mark teardown before waking: a re-attach racing with the

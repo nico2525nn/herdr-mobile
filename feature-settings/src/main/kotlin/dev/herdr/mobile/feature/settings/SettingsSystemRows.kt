@@ -85,7 +85,7 @@ internal fun BatteryExemptionRow() {
                     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
                         .setData(Uri.parse("package:${context.packageName}")),
                 )
-            }
+            }.onFailure { android.util.Log.w("HerdrSettings", "battery optimization screen unavailable", it) }
         },
         trailing = { SettingsValue("Exempt") },
     )

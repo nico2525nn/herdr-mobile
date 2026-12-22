@@ -31,13 +31,15 @@ pub fn parse_welcome(frame: &[u8]) -> Result<DataWelcome> {
         let reason = frame.get(1).copied().unwrap_or(0);
         bail!("rex refused the data connection (reason 0x{reason:02x})");
     }
-    if frame.len() < 32 {
+    let Some(welcome) = frame.get(..32) else {
         bail!("short rex data welcome ({} bytes)", frame.len());
-    }
+    };
+    let mut head = [0u8; 32];
+    head.copy_from_slice(welcome);
     let mut token = [0u8; 16];
-    token.copy_from_slice(&frame[1..17]);
-    let keep_ms = u32::from_le_bytes(frame[20..24].try_into().unwrap());
-    let nonce = u64::from_le_bytes(frame[24..32].try_into().unwrap());
+    token.copy_from_slice(&head[1..17]);
+    let keep_ms = u32::from_le_bytes([head[20], head[21], head[22], head[23]]);
+    let nonce = u64::from_le_bytes([head[24], head[25], head[26], head[27], head[28], head[29], head[30], head[31]]);
     if nonce == 0 {
         bail!("rex data welcome has a zero nonce");
     }

@@ -40,7 +40,7 @@ class HerdrApp : Application() {
                             container.client.start()
                         }
                     }
-                }
+                }.onFailure { android.util.Log.w("HerdrApp", "monitor or link start on foreground failed", it) }
             }
 
             override fun onActivityStopped(a: android.app.Activity) {
@@ -54,7 +54,7 @@ class HerdrApp : Application() {
                         if (!container.settingsRepository.settings.value.backgroundMonitoring) {
                             container.client.stop()
                         }
-                    }
+                    }.onFailure { android.util.Log.w("HerdrApp", "background link stop failed", it) }
                 }
             }
             override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}

@@ -762,16 +762,24 @@ async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, channel: u32, kind: 
     Ok(())
 }
 
-fn take_frame(buffer: &mut Vec<u8>) -> Result<Option<CoreFrame>> {
-    if buffer.len() < FRAME_HEADER_LEN {
-        return Ok(None);
-    }
-    let channel = u32::from_le_bytes(buffer[..4].try_into().expect("4-byte channel"));
-    let kind = buffer[4];
-    let length = u32::from_le_bytes(buffer[5..FRAME_HEADER_LEN].try_into().expect("4-byte frame length")) as usize;
+/// `channel: u32 LE, kind: u8, length: u32 LE`. A fixed array, so every
+/// index is checked at compile time.
+fn frame_header(header: &[u8; FRAME_HEADER_LEN]) -> Result<(u32, u8, usize)> {
+    let [c0, c1, c2, c3, kind, l0, l1, l2, l3] = *header;
+    let length = u32::from_le_bytes([l0, l1, l2, l3]) as usize;
     if length > MAX_FRAME_LEN {
         return Err(anyhow!("herdr-core frame exceeds {} bytes", MAX_FRAME_LEN));
     }
+    Ok((u32::from_le_bytes([c0, c1, c2, c3]), kind, length))
+}
+
+fn take_frame(buffer: &mut Vec<u8>) -> Result<Option<CoreFrame>> {
+    let Some(header) = buffer.get(..FRAME_HEADER_LEN) else {
+        return Ok(None);
+    };
+    let mut fixed = [0u8; FRAME_HEADER_LEN];
+    fixed.copy_from_slice(header);
+    let (channel, kind, length) = frame_header(&fixed)?;
     let total = FRAME_HEADER_LEN + length;
     if buffer.len() < total {
         return Ok(None);
@@ -784,12 +792,7 @@ fn take_frame(buffer: &mut Vec<u8>) -> Result<Option<CoreFrame>> {
 async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<CoreFrame> {
     let mut header = [0u8; FRAME_HEADER_LEN];
     reader.read_exact(&mut header).await?;
-    let channel = u32::from_le_bytes(header[..4].try_into().expect("4-byte channel"));
-    let kind = header[4];
-    let length = u32::from_le_bytes(header[5..].try_into().expect("4-byte frame length")) as usize;
-    if length > MAX_FRAME_LEN {
-        return Err(anyhow!("herdr-core frame exceeds {} bytes", MAX_FRAME_LEN));
-    }
+    let (channel, kind, length) = frame_header(&header)?;
     let mut payload = vec![0; length];
     reader.read_exact(&mut payload).await?;
     Ok(CoreFrame { channel, kind, payload })

@@ -54,6 +54,7 @@ sealed interface UiMessage {
             SAVE_SETTINGS,
             TEST_CONNECTION,
             APPROVE_HOST_KEY,
+            INTERRUPT,
         }
     }
 }
@@ -119,4 +120,5 @@ private fun UiMessage.CommandFailed.Command.label(): String = when (this) {
     UiMessage.CommandFailed.Command.SAVE_SETTINGS -> "Cannot save settings"
     UiMessage.CommandFailed.Command.TEST_CONNECTION -> "Connection test failed"
     UiMessage.CommandFailed.Command.APPROVE_HOST_KEY -> "Cannot approve host key"
+    UiMessage.CommandFailed.Command.INTERRUPT -> "Interrupt failed"
 }

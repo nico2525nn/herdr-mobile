@@ -1,3 +1,4 @@
+use crate::sync::MutexExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -43,7 +44,7 @@ impl EventBus {
     /// event between the two: the same lock serializes both paths, so a
     /// newcomer's `stream.ready` cursor plus the receiver cover every event.
     pub fn subscribe_with_cursor(&self) -> (i64, broadcast::Receiver<SemanticEvent>) {
-        let _guard = self.publish_lock.lock().expect("event sequencer poisoned");
+        let _guard = self.publish_lock.lock_or_recover();
         (self.cursor(), self.tx.subscribe())
     }
 
@@ -61,7 +62,7 @@ impl EventBus {
     }
 
     fn publish_event(&self, cache: &SessionCache, mut event: SemanticEvent, stamp: bool) {
-        let _guard = self.publish_lock.lock().expect("event sequencer poisoned");
+        let _guard = self.publish_lock.lock_or_recover();
         let seq = cache.allocate_seq();
         event.seq = seq;
         self.cursor.store(seq as u64, Ordering::SeqCst);

@@ -6,6 +6,7 @@
 //! scrollback trimmed to the newest rows. A `Terminal` is not thread-safe;
 //! callers own it behind a mutex and keep each call short.
 
+use crate::sync::MutexExt;
 use std::ffi::c_void;
 use std::fmt;
 
@@ -153,11 +154,11 @@ const ORIGINALS_MAX_BYTES: usize = 32 << 20;
 
 /// The PNG a program sent for these pixels, when the decoder still has it.
 pub fn original_png(hash: &str) -> Option<std::sync::Arc<Vec<u8>>> {
-    ORIGINALS.lock().unwrap().iter().rev().find(|(key, _)| key == hash).map(|(_, png)| png.clone())
+    ORIGINALS.lock_or_recover().iter().rev().find(|(key, _)| key == hash).map(|(_, png)| png.clone())
 }
 
 fn remember_png(hash: String, png: &[u8]) {
-    let mut originals = ORIGINALS.lock().unwrap();
+    let mut originals = ORIGINALS.lock_or_recover();
     if originals.iter().any(|(key, _)| *key == hash) {
         return;
     }

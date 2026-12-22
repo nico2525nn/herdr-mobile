@@ -21,7 +21,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  # The vendored static libraries are not in git. Each target builds once and
+  # stays cached until tools/build-libghostty.sh (which pins the versions)
+  # changes; the other jobs download them as artifacts.
+  libghostty:
+    name: libghostty-vt (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      # Let the other targets finish and fill their cache.
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-linux-android, lib: terminal-ghostty/vendor/arm64-v8a/libghostty-vt.a }
+          - { target: arm-linux-androideabi, lib: terminal-ghostty/vendor/armeabi-v7a/libghostty-vt.a }
+          - { target: x86-linux-android, lib: terminal-ghostty/vendor/x86/libghostty-vt.a }
+          - { target: x86_64-linux-android, lib: terminal-ghostty/vendor/x86_64/libghostty-vt.a }
+          - { target: x86_64-linux-gnu, lib: daemon/vendor/libghostty-vt/x86_64-unknown-linux-gnu/libghostty-vt.a }
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Cache the library
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.lib }}
+          key: libghostty-${{ matrix.target }}-${{ hashFiles('tools/build-libghostty.sh') }}
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash tools/build-libghostty.sh ${{ matrix.target }}
+
+      # Keep the repository path inside the artifact.
+      - name: Stage
+        run: mkdir -p staged && cp --parents ${{ matrix.lib }} staged/
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: libghostty-${{ matrix.target }}
+          path: staged
+          if-no-files-found: error
+          retention-days: 1
+
   kotlin:
+    needs: libghostty
     name: Kotlin JVM tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -29,6 +75,12 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      - name: Download libghostty-vt
+        uses: actions/download-artifact@v4
+        with:
+          pattern: libghostty-*
+          merge-multiple: true
 
       # The wrapper is committed without the executable bit.
       - name: Make Gradle wrapper and tool scripts executable
@@ -80,6 +132,7 @@ jobs:
           retention-days: 7
 
   rust:
+    needs: libghostty
     name: Rust daemon tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -87,6 +140,12 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      - name: Download libghostty-vt
+        uses: actions/download-artifact@v4
+        with:
+          pattern: libghostty-*
+          merge-multiple: true
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -101,6 +160,7 @@ jobs:
         run: cargo test --release
 
   emulator-smoke:
+    needs: libghostty
     name: Emulator smoke (API ${{ matrix.api }})
     # API 29: no POST_NOTIFICATIONS, 3-arg ServiceCompat FGS. API 33: the
     # notification permission. API 37: the target SDK, plus the
@@ -117,6 +177,12 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      - name: Download libghostty-vt
+        uses: actions/download-artifact@v4
+        with:
+          pattern: libghostty-*
+          merge-multiple: true
 
       - name: Make Gradle wrapper and tool scripts executable
         run: chmod +x gradlew tools/*.sh

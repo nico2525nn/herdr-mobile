@@ -17,15 +17,20 @@ This installs `~/.local/bin/herdr-mobile-daemon`, writes/enables
 `herdr-mobile-daemon.service` (loopback `127.0.0.1:8765`), and preserves an
 existing unit. Environment overrides: `HERDR_MOBILE_VERSION`,
 `HERDR_MOBILE_PREFIX`, `HERDR_MOBILE_NO_SERVICE=1`, `HERDR_MOBILE_TOKEN`.
-A source build fallback requires `cargo`.
+A source build fallback requires `cargo`; on Linux it also builds libghostty-vt,
+which takes several minutes. On other platforms the daemon has no Rex backend.
 
 ## Build
 
 ```bash
+tools/build-libghostty.sh x86_64-linux-gnu   # once; aarch64-linux-gnu on ARM
 cd daemon
 cargo build --release
 # binary: target/release/herdr-mobile-daemon
 ```
+
+Without the library the build stops. `HERDR_MOBILE_WITHOUT_REX=1` builds a daemon
+without the Rex backend on purpose.
 
 No TLS in this binary by design: it speaks plain HTTP on loopback and is meant to sit
 behind an SSH tunnel (recommended) or a tailnet.

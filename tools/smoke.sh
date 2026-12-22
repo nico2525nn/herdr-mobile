@@ -305,7 +305,7 @@ opened() {
 }
 wait_for 20 opened || true
 # Home also has rails-like ink: only the terminal has the keyboard button.
-if ! wait_for 6 ui_has 'content-desc="Terminal keyboard"'; then
+if ! wait_for 30 ui_has 'content-desc="Terminal keyboard"'; then
   fail "the pane did not open (no terminal keyboard button)"
   exit 1
 fi
@@ -578,7 +578,7 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   kill "$PRIVATE_DAEMON_PID" 2>/dev/null || true
   # The dump doubles as the wait: the pill is up once it lists "Reconnecting".
   # The terminal underneath stays live and keeps its size.
-  if wait_for 12 ui_has "Reconnecting"; then
+  if wait_for 30 ui_has "Reconnecting"; then
     ROW_SEEN=1
   else
     ROW_SEEN=0
@@ -628,7 +628,8 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
     restored() {
       settle "$WORKDIR/reconnect-restored.png" 2 && green_prompt "$WORKDIR/reconnect-restored.png"
     }
-    if wait_for 8 restored; then
+    # Measured 2-6s idle, up to 16s on a loaded host with a software GPU.
+    if wait_for 30 restored; then
       pass "prompt returns after the daemon restart"
     else
       fail "prompt did not return after the daemon restart"

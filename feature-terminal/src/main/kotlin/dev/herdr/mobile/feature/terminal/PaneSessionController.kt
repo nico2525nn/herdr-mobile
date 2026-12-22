@@ -100,12 +100,11 @@ class PaneSessionController(
             // Resolving on stale state silently opens the WRONG agent.
             if (initialPaneId != null) {
                 session.refresh()
-                runCatching {
-                    withTimeout(10_000) {
-                        session.state.first { st ->
-                            st.snapshot?.pane(initialPaneId) != null &&
-                                st.connection == ConnectionState.CONNECTED
-                        }
+                // Wait at most 10 s, then resolve on what we have.
+                withTimeoutOrNull(10_000) {
+                    session.state.first { st ->
+                        st.snapshot?.pane(initialPaneId) != null &&
+                            st.connection == ConnectionState.CONNECTED
                     }
                 }
             }
@@ -336,6 +335,7 @@ class PaneSessionController(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
+                    // The stream closed under us; the reattach repaints.
                 }
                 if (pendingScrollRows == 0) return@launch
             }
@@ -368,6 +368,7 @@ class PaneSessionController(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
+                    // The stream closed under us; the reattach repaints.
                 }
                 if (pendingHostOffset == null) return@launch
             }
@@ -403,6 +404,7 @@ class PaneSessionController(
             val target = pendingResize ?: return@launch
             pendingResize = null
             if (isCurrent(backend, generation)) {
+                // A closed stream fails this; the reattach sends the grid again.
                 runCatching { backend.resize(target.first, target.second) }
             }
         }

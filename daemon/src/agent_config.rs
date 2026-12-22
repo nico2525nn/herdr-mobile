@@ -10,6 +10,7 @@
 //! malformed JSONC, or `scroll.acceleration`) returns `None`, which leaves the
 //! client on the audited matrix default.
 
+use crate::sync::MutexExt;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -84,7 +85,8 @@ fn read_cached(path: &Path) -> Option<f64> {
     let metadata = fs::metadata(path).ok()?;
     let modified = metadata.modified().ok();
     let len = metadata.len();
-    if let Ok(guard) = CACHE.lock() {
+    {
+        let guard = CACHE.lock_or_recover();
         if let Some(entry) = guard.get(path) {
             if entry.modified == modified && entry.len == len {
                 return entry.speed;
@@ -93,7 +95,8 @@ fn read_cached(path: &Path) -> Option<f64> {
     }
     let text = fs::read_to_string(path).ok()?;
     let speed = parse_scroll_speed(&text);
-    if let Ok(mut guard) = CACHE.lock() {
+    {
+        let mut guard = CACHE.lock_or_recover();
         guard.insert(path.to_path_buf(), Cached { modified, len, speed });
     }
     speed

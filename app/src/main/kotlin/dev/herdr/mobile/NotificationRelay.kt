@@ -110,7 +110,16 @@ class NotificationRelay internal constructor(
         scope.launch {
             // Latest snapshot wins; an older queued write must not land after
             // a newer one and resurrect a stale status.
-            persistRequests.filterNotNull().collectLatest { runCatching { settings.saveNotified(it) } }
+            persistRequests.filterNotNull().collectLatest { map ->
+                try {
+                    settings.saveNotified(map)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e // a newer snapshot replaced this write
+                } catch (e: Exception) {
+                    // A lost write re-notifies those panes after a restart.
+                    android.util.Log.w("HerdrRelay", "saving notified panes failed", e)
+                }
+            }
         }
         scope.launch {
             events.collect { stamped ->
@@ -165,7 +174,12 @@ class NotificationRelay internal constructor(
                     !seeded && seenEpoch == 0
                 }
                 val persisted = if (needsSeedLoad) {
-                    runCatching { settings.loadNotified() }.getOrDefault(emptyMap())
+                    runCatching { settings.loadNotified() }
+                        .onFailure {
+                            if (it is kotlinx.coroutines.CancellationException) throw it
+                            android.util.Log.w("HerdrRelay", "loading notified panes failed", it)
+                        }
+                        .getOrDefault(emptyMap())
                         .mapValues { parseNotified(it.value) }
                 } else {
                     emptyMap()

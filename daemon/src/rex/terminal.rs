@@ -31,6 +31,7 @@
 //!   `{"type":"image","hash","id","width","height","bytes":N}` and one WebP
 //!   frame. The phone restores pixels with a Kitty root-frame edit.
 
+use crate::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -233,9 +234,12 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
     // No resize from the query: a fresh screen attaches before it has
     // measured (90x30), and agents redraw their whole transcript on every
     // resize. The phone sends its measured grid as soon as it has one.
-    let _ = conn
+    if let Err(error) = conn
         .call("session.own_block", json!({"session_id": session_id, "block_ids": [block_id], "mode": "request"}))
-        .await;
+        .await
+    {
+        debug!("rex own_block request failed: {error:#}");
+    }
 
     info!(%block_id, cols, rows, history, compress, client = ?my_client, "rex terminal bridge started");
     let mut data = DataStream::open(backend.socket(), &ticket).await?;
@@ -248,7 +252,7 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
     let decoded = loop {
         if left() {
             data.close().await;
-            let _ = conn.call("session.disown_block", json!({"session_id": session_id, "block_ids": [block_id]})).await;
+            disown(&conn, &session_id, &block_id).await;
             debug!("phone left before the rex snapshot loaded");
             return Ok(());
         }
@@ -304,7 +308,7 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
     let tail = buffer.split_off(decoded.consumed);
     drop(buffer);
     {
-        let mut guard = shared.lock().unwrap();
+        let mut guard = shared.lock_or_recover();
         let pieces = guard.splitter.feed(&tail);
         apply(&mut guard, pieces, None);
     }
@@ -343,7 +347,7 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
                 while let Some(chunk) = data.next().await? {
                     // Scoped: the guard must not live across an await.
                     let (exited, needs_wake) = {
-                        let mut guard = shared.lock().unwrap();
+                        let mut guard = shared.lock_or_recover();
                         let pieces = guard.splitter.feed(&chunk);
                         let exited = apply(&mut guard, pieces, Some((&out_tx, my_client.as_deref())));
                         (exited, guard.resync.is_some() || guard.size_known)
@@ -382,13 +386,13 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
         let my_client = my_client.clone();
         tokio::spawn(async move {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
-            while !shared.lock().unwrap().size_known && tokio::time::Instant::now() < deadline {
+            while !shared.lock_or_recover().size_known && tokio::time::Instant::now() < deadline {
                 let _ = tokio::time::timeout_at(deadline, wake.notified()).await;
             }
             let mut held: Option<Out> = None;
             let mut lifted: std::collections::HashMap<String, ScreenImage> = std::collections::HashMap::new();
             loop {
-                let pending = shared.lock().unwrap().resync;
+                let pending = shared.lock_or_recover().resync;
                 if let Some(rows) = pending {
                     // Everything queued is already inside the mirror, except
                     // the stream's end: a `closed` dropped here left the phone
@@ -475,7 +479,7 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
                     Out::Bytes(mut bytes) => {
                         // Merge what is already queued (never wait for more):
                         // fewer frames, and a better ratio when compressed.
-                        while bytes.len() < COALESCE_MAX && shared.lock().unwrap().resync.is_none() {
+                        while bytes.len() < COALESCE_MAX && shared.lock_or_recover().resync.is_none() {
                             match out_rx.try_recv() {
                                 Ok(Out::Bytes(more)) => bytes.extend_from_slice(&more),
                                 Ok(other) => {
@@ -551,9 +555,12 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
                 let cols = value.get("cols").and_then(Value::as_u64).unwrap_or(0);
                 let rows = value.get("rows").and_then(Value::as_u64).unwrap_or(0);
                 if cols > 0 && rows > 0 {
-                    let _ = conn
+                    if let Err(error) = conn
                         .block_call("com.superlogical.terminal.resize", &session_id, &block_id, json!({"columns": cols, "rows": rows}))
-                        .await;
+                        .await
+                    {
+                        warn!("rex resize to {cols}x{rows} failed: {error:#}");
+                    }
                 }
             }
             "mouse" => {
@@ -565,7 +572,7 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
             "history" => {
                 let rows = value.get("rows").and_then(Value::as_u64).unwrap_or(DEFAULT_HISTORY_ROWS as u64) as usize;
                 {
-                    let mut guard = shared.lock().unwrap();
+                    let mut guard = shared.lock_or_recover();
                     guard.granted = rows.max(1);
                     guard.resync = Some(guard.resync.unwrap_or(0).max(guard.granted));
                 }
@@ -578,7 +585,7 @@ pub async fn bridge(socket: WebSocket, backend: RexBackend, block_id: String, at
             other => debug!("ignoring rex terminal control {other:?}"),
         }
     }
-    let _ = conn.call("session.disown_block", json!({"session_id": session_id, "block_ids": [block_id]})).await;
+    disown(&conn, &session_id, &block_id).await;
     reader.abort();
     writer.abort();
     phone_reader.abort();
@@ -605,7 +612,7 @@ async fn cut_snapshot(shared: &Arc<Mutex<Shared>>, rows: usize, lift: bool, comp
     let stream = compressor.take();
     let (stream, result) = tokio::task::spawn_blocking(move || {
         let (full, (cols, rows_now), owner) = {
-            let mut guard = mirror.lock().unwrap();
+            let mut guard = mirror.lock_or_recover();
             let full = guard.mirror.encode();
             guard.resync = None;
             (full, guard.size, guard.owner.clone())
@@ -713,6 +720,14 @@ fn apply(shared: &mut Shared, pieces: Vec<Piece>, phone: Option<(&mpsc::Sender<O
 
 fn size_frame(cols: u32, rows: u32, owner: Option<&str>, me: Option<&str>) -> String {
     json!({"type": "size", "cols": cols, "rows": rows, "owner": owner.is_some() && owner == me}).to_string()
+}
+
+/// Hands the block back. If this fails the desktop keeps the phone's size
+/// until Rex notices the client is gone.
+async fn disown(conn: &RexConn, session_id: &str, block_id: &str) {
+    if let Err(error) = conn.call("session.disown_block", json!({"session_id": session_id, "block_ids": [block_id]})).await {
+        warn!("rex disown_block failed: {error:#}");
+    }
 }
 
 async fn take_once(conn: &RexConn, session_id: &str, block_id: &str, owned: &mut bool) {

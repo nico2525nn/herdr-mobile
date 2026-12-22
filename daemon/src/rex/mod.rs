@@ -15,6 +15,7 @@ pub mod conn;
 pub mod data;
 pub mod terminal;
 
+use crate::sync::MutexExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -142,12 +143,13 @@ impl RexBackend {
             loop {
                 let result = backend.run_hub_once().await;
                 // Still marked connected: this run had a live link that ended.
-                let lost = backend.hub.lock().map(|hub| hub.connected).unwrap_or(false);
+                let lost = backend.hub.lock_or_recover().connected;
                 match result {
                     Ok(()) => backoff = Duration::from_millis(250),
                     Err(error) => {
                         let message = format!("{error:#}");
-                        if let Ok(mut hub) = backend.hub.lock() {
+                        {
+                            let mut hub = backend.hub.lock_or_recover();
                             if hub.error.as_deref() != Some(message.as_str()) {
                                 warn!("rex hub: {message}");
                             }
@@ -158,7 +160,8 @@ impl RexBackend {
                 }
                 *backend.conn.write().await = None;
                 // One refetch per lost link, not one per retry while down.
-                if let Ok(mut hub) = backend.hub.lock() {
+                {
+                    let mut hub = backend.hub.lock_or_recover();
                     hub.connected = false;
                 }
                 if lost {
@@ -175,7 +178,8 @@ impl RexBackend {
         let conn = RexConn::connect(&self.socket, "herdr-mobile", tx).await?;
         conn.call("session.attach_all", json!({"event_scope": "all"})).await?;
         *self.conn.write().await = Some(conn.clone());
-        if let Ok(mut hub) = self.hub.lock() {
+        {
+            let mut hub = self.hub.lock_or_recover();
             hub.connected = true;
             hub.error = None;
             hub.facts.clear();
@@ -216,14 +220,13 @@ impl RexBackend {
                 "process_changed" => {
                     let name = payload.pointer("/foreground/name").and_then(Value::as_str).map(str::to_owned);
                     let cwd = payload.pointer("/foreground/cwd").and_then(Value::as_str).map(str::to_owned);
-                    let moved = if let Ok(mut hub) = self.hub.lock() {
+                    let moved = {
+                        let mut hub = self.hub.lock_or_recover();
                         let facts = hub.facts.entry(block_id).or_default();
                         facts.foreground = name;
                         let before = facts.cwd().map(str::to_owned);
                         facts.process_cwd = cwd;
                         before.as_deref() != facts.cwd()
-                    } else {
-                        false
                     };
                     // Tab names show the directory: refetch when it changes.
                     if moved {
@@ -232,13 +235,12 @@ impl RexBackend {
                 }
                 "pwd_changed" => {
                     let pwd = payload.get("pwd").and_then(Value::as_str).and_then(path_of_pwd);
-                    let moved = if let Ok(mut hub) = self.hub.lock() {
+                    let moved = {
+                        let mut hub = self.hub.lock_or_recover();
                         let facts = hub.facts.entry(block_id).or_default();
                         let before = facts.cwd().map(str::to_owned);
                         facts.pwd = pwd;
                         before.as_deref() != facts.cwd()
-                    } else {
-                        false
                     };
                     if moved {
                         self.publish_required();
@@ -247,7 +249,8 @@ impl RexBackend {
                 "title_changed" => {
                     let title = payload.get("title").and_then(Value::as_str).map(str::to_owned);
                     let location = self.locate(conn, &block_id).await;
-                    if let Ok(mut hub) = self.hub.lock() {
+                    {
+                        let mut hub = self.hub.lock_or_recover();
                         hub.facts.entry(block_id.clone()).or_default().title = title.clone();
                     }
                     if let Some((session_id, window_id)) = location {
@@ -271,13 +274,17 @@ impl RexBackend {
             },
             Envelope::Session { kind, .. } => {
                 if is_structural(&kind) {
-                    let _ = self.refresh_locations(conn, false).await;
+                    if let Err(error) = self.refresh_locations(conn, false).await {
+                        warn!("rex block locations refresh failed: {error:#}");
+                    }
                     self.publish_required();
                 }
             }
             Envelope::Server { kind, .. } => {
                 if matches!(kind.as_str(), "session_created" | "session_destroyed" | "session_moved") {
-                    let _ = self.refresh_locations(conn, false).await;
+                    if let Err(error) = self.refresh_locations(conn, false).await {
+                        warn!("rex block locations refresh failed: {error:#}");
+                    }
                     self.publish_required();
                 }
             }
@@ -285,7 +292,7 @@ impl RexBackend {
     }
 
     fn location(&self, block_id: &str) -> Option<(String, String)> {
-        self.hub.lock().ok()?.locations.get(block_id).cloned()
+        self.hub.lock_or_recover().locations.get(block_id).cloned()
     }
 
     /// The block's (session, window), re-reading the views once on a miss.
@@ -293,7 +300,9 @@ impl RexBackend {
         if let Some(found) = self.location(block_id) {
             return Some(found);
         }
-        let _ = self.refresh_locations(conn, false).await;
+        if let Err(error) = self.refresh_locations(conn, false).await {
+            warn!("rex block locations refresh failed: {error:#}");
+        }
         self.location(block_id)
     }
 
@@ -318,7 +327,8 @@ impl RexBackend {
                     .await
                 {
                     let record = pick_record(&result);
-                    if let Ok(mut hub) = self.hub.lock() {
+                    {
+                        let mut hub = self.hub.lock_or_recover();
                         let status = status_of(record.as_ref(), hub.read.get(block_id));
                         hub.facts.entry(block_id.clone()).or_default().record = record;
                         hub.published.insert(block_id.clone(), status);
@@ -330,7 +340,8 @@ impl RexBackend {
                 {
                     let name = process.pointer("/foreground/name").and_then(Value::as_str).map(str::to_owned);
                     let cwd = process.pointer("/foreground/cwd").and_then(Value::as_str).map(str::to_owned);
-                    if let Ok(mut hub) = self.hub.lock() {
+                    {
+                        let mut hub = self.hub.lock_or_recover();
                         let facts = hub.facts.entry(block_id.clone()).or_default();
                         facts.foreground = name;
                         facts.process_cwd = cwd;
@@ -338,7 +349,8 @@ impl RexBackend {
                 }
             }
         }
-        if let Ok(mut hub) = self.hub.lock() {
+        {
+            let mut hub = self.hub.lock_or_recover();
             hub.facts.retain(|block, _| locations.contains_key(block));
             hub.published.retain(|block, _| locations.contains_key(block));
             hub.locations = locations;
@@ -348,7 +360,7 @@ impl RexBackend {
 
     fn set_record(&self, block_id: &str, record: Option<Value>) {
         let (event, location) = {
-            let Ok(mut hub) = self.hub.lock() else { return };
+            let mut hub = self.hub.lock_or_recover();
             let read = hub.read.get(block_id).cloned();
             let status = status_of(record.as_ref(), read.as_ref());
             hub.facts.entry(block_id.to_owned()).or_default().record = record.clone();
@@ -374,7 +386,7 @@ impl RexBackend {
 
     /// Allocates the next seq and broadcasts, under the hub lock.
     fn publish(&self, mut event: SemanticEvent) {
-        let Ok(mut hub) = self.hub.lock() else { return };
+        let mut hub = self.hub.lock_or_recover();
         hub.seq += 1;
         event.seq = hub.seq;
         event.revision = Some(hub.seq);
@@ -413,14 +425,14 @@ impl RexBackend {
     pub fn subscribe_with_cursor(&self) -> (i64, broadcast::Receiver<SemanticEvent>) {
         // Under the hub lock, which `publish` holds while it allocates and
         // sends: the cursor and the first received event are contiguous.
-        let hub = self.hub.lock();
+        let hub = self.hub.lock_or_recover();
         let rx = self.events.subscribe();
-        let cursor = hub.map(|hub| hub.seq).unwrap_or(0);
-        (cursor, rx)
+        (hub.seq, rx)
     }
 
     pub fn health(&self) -> (bool, Option<String>) {
-        self.hub.lock().map(|hub| (hub.connected, hub.error.clone())).unwrap_or((false, Some("poisoned".into())))
+        let hub = self.hub.lock_or_recover();
+        (hub.connected, hub.error.clone())
     }
 
     pub async fn conn(&self) -> Result<RexConn> {
@@ -435,10 +447,10 @@ impl RexBackend {
         let conn = self.conn().await?;
         // Cursor first: events after it are re-applied on top, and status
         // events are idempotent.
-        let seq = self.hub.lock().map(|hub| hub.seq).unwrap_or(0);
+        let seq = self.hub.lock_or_recover().seq;
         let views = read_views(&conn).await?;
         let (facts, read) = {
-            let hub = self.hub.lock().map_err(|_| anyhow!("rex hub poisoned"))?;
+            let hub = self.hub.lock_or_recover();
             (hub.facts.clone(), hub.read.clone())
         };
         Ok(build_snapshot(seq, &views, &facts, &read))
@@ -447,16 +459,16 @@ impl RexBackend {
     /// Read-ack: remembers the done record the user saw. Never moves focus.
     pub fn mark_read(&self, block_id: &str) -> bool {
         let changed = {
-            let Ok(mut hub) = self.hub.lock() else { return false };
+            let mut hub = self.hub.lock_or_recover();
             let Some(record) = hub.facts.get(block_id).and_then(|f| f.record.clone()) else { return false };
             if record.get("state").and_then(Value::as_str) != Some("done") {
                 return false;
             }
             let Some(at) = record.get("updated_at").and_then(Value::as_str).map(str::to_owned) else { return false };
-            hub.read.insert(block_id.to_owned(), at) .is_none()
+            hub.read.insert(block_id.to_owned(), at).is_none()
         };
         if changed {
-            let record = self.hub.lock().ok().and_then(|hub| hub.facts.get(block_id).and_then(|f| f.record.clone()));
+            let record = self.hub.lock_or_recover().facts.get(block_id).and_then(|f| f.record.clone());
             self.set_record(block_id, record);
         }
         true

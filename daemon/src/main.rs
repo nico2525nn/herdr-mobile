@@ -11,6 +11,7 @@ mod model;
 mod rex;
 mod scroll_policy;
 mod self_update;
+mod sync;
 mod terminal;
 mod update;
 

@@ -138,9 +138,9 @@ for f in Cargo.toml Cargo.lock build.rs; do
   [ -f "$ROOT/daemon/$f" ] && cp "$ROOT/daemon/$f" "$WORK/daemon/$f"
 done
 # The static libghostty-vt the Rex bridge links (build.rs); without it the
-# build succeeds but Rex panes answer "unavailable". It is not in git:
-# build it from the official release tarball when missing.
-"$ROOT/tools/build-libghostty.sh"
+# build fails. It is not in git: build it from the official release tarball
+# when missing.
+"$ROOT/tools/build-libghostty.sh" "$(uname -m)-linux-gnu"
 if [ -d "$ROOT/daemon/vendor" ]; then
   mkdir -p "$WORK/daemon/vendor"
   rsync -a --delete "$ROOT/daemon/vendor/" "$WORK/daemon/vendor/"
@@ -149,7 +149,8 @@ fi
 echo "== building release (offline)"
 # The service clone's own git history is not this repo's: name the release
 # from here (the in-app daemon update compares it with GitHub releases).
-RELEASE="$(git -C "$ROOT" describe --tags --abbrev=0 2>/dev/null || echo unknown)"
+RELEASE="$(git -C "$ROOT" describe --tags --abbrev=0 2>/dev/null)" ||
+  die "no release tag reachable from HEAD; run: git fetch origin --tags --force"
 ( cd "$WORK/daemon" && HERDR_MOBILE_RELEASE="$RELEASE" cargo build --release --offline )
 
 [ -x "$BIN" ] || die "binary missing after build: $BIN"

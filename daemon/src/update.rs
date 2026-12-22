@@ -1,3 +1,4 @@
+use crate::sync::MutexExt;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -167,7 +168,7 @@ impl UpdateWatcher {
     /// time: concurrent runs would race the installer.
     pub async fn run_update(&self) -> Result<String> {
         {
-            let mut running = self.updater.running.lock().expect("update lock");
+            let mut running = self.updater.running.lock_or_recover();
             if *running {
                 anyhow::bail!("an update is already running");
             }
@@ -176,7 +177,8 @@ impl UpdateWatcher {
         struct RunningGuard<'a>(&'a std::sync::Mutex<bool>);
         impl Drop for RunningGuard<'_> {
             fn drop(&mut self) {
-                if let Ok(mut running) = self.0.lock() {
+                {
+                    let mut running = self.0.lock_or_recover();
                     *running = false;
                 }
             }
@@ -230,7 +232,9 @@ impl UpdateWatcher {
         }
         // Re-read the running binary version before comparing the manifest;
         // the cached ping version otherwise keeps the pill stuck on "update".
-        let _ = self.updater.cache.refresh_from_herdr().await;
+        if let Err(error) = self.updater.cache.refresh_from_herdr().await {
+            warn!("herdr re-read after update failed: {error:#}");
+        }
         self.updater.refresh(true).await;
         Ok(combined.trim().to_string())
     }

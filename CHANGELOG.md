@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Daemon: a panic while a lock is held no longer breaks everything that uses that lock until a restart. Tokio keeps the process alive after a task panics, so the poisoned lock failed every later caller. All locks now go through `sync.rs`, which recovers the value.
+- Daemon: Herdr Core frame headers and the Rex welcome are parsed from fixed-size arrays, without `expect`. Failed Rex resizes, disowns and location refreshes are logged.
+- App: an event this build cannot decode now refetches the snapshot. Before, it was dropped and the state stayed stale until the next event or tick.
+- App: a failed interrupt shows a message. Removing a profile or cancelling its setup finishes deleting the secrets even if the screen closes. Failures in the image cache, notification state, background connection and secret deletion are logged.
+- `tools/build-libghostty.sh` takes target names and resumes after an interrupted run instead of rebuilding finished targets.
+- CI builds libghostty-vt, one cached job per target. It had failed since the prebuilt libraries left git.
+- A daemon build without libghostty-vt now stops with instructions. Before, it silently produced a daemon without the Rex backend. `HERDR_MOBILE_WITHOUT_REX=1` still builds one on purpose.
+- `install.sh` builds libghostty-vt when it falls back to a source build on Linux, and warns when the result has no Rex support.
+- `tools/deploy-daemon.sh` stops when no release tag is reachable instead of deploying a daemon that reports `unknown`.
+- `tools/smoke.sh` waits up to 30 s for the pane to open, the reconnect pill and the prompt after a daemon restart. The old 6-12 s limits failed on a loaded host, where unchanged 3.0.1 took up to 15.9 s for the prompt.
+- Verified: `tools/check.sh` 4/4; `tools/rex-smoke.sh` 10/10; connected tests 34, 0 failures; `tools/ci.sh` 23 of 23 on an API 37 emulator at host load ~50, live session unchanged; 14 of 14 daemon restarts during a tab switch brought the prompt back; CI's release assembly, lint and JNI step run locally; an `install.sh` source build from an empty cache.
+
 ## 3.0.1 — 2026-12-14
 
 versionCode 113.

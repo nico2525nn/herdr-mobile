@@ -347,7 +347,15 @@ class TerminalViewModel(
         // Fastest path first: the raw ETX byte through the live stream. The REST
         // fallback covers panes whose controller ignores it and attach windows.
         if (panes.backend.value == null) {
-            viewModelScope.launch { runCatching { client.interrupt(paneId) } }
+            viewModelScope.launch {
+                try {
+                    client.interrupt(paneId)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    messageFlow.value = UiMessage.CommandFailed(UiMessage.CommandFailed.Command.INTERRUPT, e.message)
+                }
+            }
             return
         }
         panes.send { backend -> backend.send(byteArrayOf(0x03)) }

@@ -1,3 +1,4 @@
+use crate::sync::RwLockExt;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -59,13 +60,13 @@ impl SessionCache {
     }
 
     pub fn snapshot(&self) -> Option<SessionSnapshot> {
-        self.inner.read().expect("cache lock").snapshot.clone()
+        self.inner.read_or_recover().snapshot.clone()
     }
 
     /// Cheap health check: do not deep-clone the workspace tree just to ask
     /// whether one exists (health is polled far more often than snapshots are read).
     pub fn has_snapshot(&self) -> bool {
-        self.inner.read().expect("cache lock").snapshot.is_some()
+        self.inner.read_or_recover().snapshot.is_some()
     }
 
     /// Herdr's last-reported host-scroll state for `pane_id`, if the cached
@@ -74,8 +75,7 @@ impl SessionCache {
     /// over RPC when accuracy matters.
     pub fn pane_scroll(&self, pane_id: &str) -> Option<ScrollInfo> {
         self.inner
-            .read()
-            .expect("cache lock")
+            .read_or_recover()
             .snapshot
             .as_ref()?
             .workspaces
@@ -89,8 +89,7 @@ impl SessionCache {
     /// Every pane id in the current cache, for per-pane subscriptions.
     pub fn pane_ids(&self) -> Vec<String> {
         self.inner
-            .read()
-            .expect("cache lock")
+            .read_or_recover()
             .snapshot
             .as_ref()
             .map(|s| {
@@ -105,7 +104,7 @@ impl SessionCache {
     }
 
     pub fn health_parts(&self) -> (bool, Option<String>, Option<String>, Option<i64>) {
-        let inner = self.inner.read().expect("cache lock");
+        let inner = self.inner.read_or_recover();
         (
             inner.herdr_connected,
             inner.herdr_error.clone(),
@@ -159,8 +158,7 @@ impl SessionCache {
         }
         let update = self
             .inner
-            .read()
-            .expect("cache lock")
+            .read_or_recover()
             .snapshot
             .as_ref()
             .map(|s| s.update.clone())
@@ -175,7 +173,7 @@ impl SessionCache {
         )?;
         let workspaces = snapshot.workspaces.len();
         {
-            let mut inner = self.inner.write().expect("cache lock");
+            let mut inner = self.inner.write_or_recover();
             if self.revision.load(Ordering::SeqCst) != revision_before ||
                 self.seq.load(Ordering::SeqCst) != seq_before
             {
@@ -203,7 +201,7 @@ impl SessionCache {
     }
 
     fn mark_herdr_down(&self, error: String) {
-        let mut inner = self.inner.write().expect("cache lock");
+        let mut inner = self.inner.write_or_recover();
         inner.herdr_connected = false;
         inner.herdr_error = Some(error);
     }
@@ -255,7 +253,7 @@ impl SessionCache {
     }
 
     fn mutate<R>(&self, f: impl FnOnce(&mut SessionSnapshot) -> R) -> Option<(i64, R)> {
-        let mut inner = self.inner.write().expect("cache lock");
+        let mut inner = self.inner.write_or_recover();
         let snapshot = inner.snapshot.as_mut()?;
         let result = f(snapshot);
         let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
@@ -267,7 +265,7 @@ impl SessionCache {
     /// the events for a mutation. mutate() runs before emit() mints seqs, so
     /// reading the cursor there always lags; call this once per mutation batch.
     pub(crate) fn stamp_snapshot_seq(&self, seq: i64) {
-        let mut inner = self.inner.write().expect("cache lock");
+        let mut inner = self.inner.write_or_recover();
         if let Some(snapshot) = inner.snapshot.as_mut() {
             if seq > snapshot.seq {
                 snapshot.seq = seq;
@@ -277,7 +275,7 @@ impl SessionCache {
 
     pub(crate) fn sync_snapshot_seq(&self) {
         let seq = self.seq.load(Ordering::SeqCst);
-        let mut inner = self.inner.write().expect("cache lock");
+        let mut inner = self.inner.write_or_recover();
         if let Some(snapshot) = inner.snapshot.as_mut() {
             if seq > snapshot.seq {
                 snapshot.seq = seq;
@@ -395,8 +393,7 @@ impl SessionCache {
     pub async fn reconcile(&self) -> Result<Vec<SemanticEvent>> {
         let before_snap = self
             .inner
-            .read()
-            .expect("cache lock")
+            .read_or_recover()
             .snapshot
             .clone();
         let before: std::collections::HashMap<String, AgentStatus> = before_snap
@@ -413,8 +410,7 @@ impl SessionCache {
         self.refresh_from_herdr().await?;
         let snapshot = self
             .inner
-            .read()
-            .expect("cache lock")
+            .read_or_recover()
             .snapshot
             .clone()
             .unwrap_or_else(|| SessionSnapshot {
@@ -482,7 +478,7 @@ impl SessionCache {
     /// without transferring the snapshot. Keep in lockstep with the Kotlin
     /// `statusHash()` (same field order, same wire strings, same FNV).
     pub fn status_hash(&self) -> String {
-        let inner = self.inner.read().expect("cache lock");
+        let inner = self.inner.read_or_recover();
         let Some(snapshot) = inner.snapshot.as_ref() else {
             return String::from("0000000000000000");
         };
@@ -662,15 +658,13 @@ impl SessionCache {
     async fn apply_exit_diff(&self, event: &HerdrEvent) -> Result<Vec<SemanticEvent>> {
         let before = self
             .inner
-            .read()
-            .expect("cache lock")
+            .read_or_recover()
             .snapshot
             .clone();
         let summary = self.refresh_from_herdr().await?;
         let after = self
             .inner
-            .read()
-            .expect("cache lock")
+            .read_or_recover()
             .snapshot
             .clone();
         let (before, after) = match (before, after) {

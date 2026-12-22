@@ -244,10 +244,14 @@ class SettingsRepositoryImpl(
                 activeProfileId = if (active == profileId) remaining.firstOrNull()?.id else active,
             )
         }
-        runCatching { keyAlias?.let { deletePrivateKey(it) } }
-        runCatching { tokenAlias?.let { deleteBearerToken(it) } }
-        runCatching { hostAlias?.let { secrets.delete(it) } }
-        runCatching { passwordSecretAlias?.let { deleteSshPassword(it) } }
+        // The profile is gone; a secret that fails to delete stays orphaned
+        // in the Keystore, so finish even if the caller leaves, and log it.
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            for (alias in listOfNotNull(keyAlias, tokenAlias, hostAlias, passwordSecretAlias)) {
+                runCatching { secrets.delete(alias) }
+                    .onFailure { android.util.Log.w("Settings", "deleting a removed profile's secret failed", it) }
+            }
+        }
         }
     }
 

@@ -27,3 +27,4 @@ docs/herdr-issue-resize-restore-draft.md
 terminal-ghostty/vendor/*/libghostty-vt.a
 daemon/vendor/libghostty-vt/*/libghostty-vt.a
 .libghostty-vt-*.stamp
+.libghostty-vt-*.stamp.partial
