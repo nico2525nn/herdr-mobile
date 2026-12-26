@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.0 — 2026-12-26
+
+versionCode 116. 3.1.0-beta.1 plus:
+
+- A workspace without tabs opens a new shell tab when tapped, on Home and in the terminal's workspace rail; its card says so. A Rex session outlives its last window, and tapping one did nothing.
+- Verified: `tools/check.sh` 4/4; `tools/ci.sh` 25 of 25, live session unchanged; empty workspaces opened from Home (double tap, one tab) and the rail on the emulator against a private Rex server.
+
 ## 3.1.0-beta.1 — 2026-12-26
 
 versionCode 115.

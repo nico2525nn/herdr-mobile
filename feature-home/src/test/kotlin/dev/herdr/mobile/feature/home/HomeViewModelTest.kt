@@ -13,11 +13,13 @@ import dev.herdr.mobile.core.network.HerdrClientState
 import dev.herdr.mobile.core.network.testing.FakeHerdrSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -232,5 +234,24 @@ class HomeViewModelTest {
 
         model.clearMessage()
         assertNull(model.message.value)
+    }
+
+    @Test
+    fun `an empty workspace gets one tab, reported once it is in the snapshot`() = runTest(dispatcher) {
+        val session = FakeHerdrSession()
+        session.setSnapshot(snapshot(listOf(workspace("w1").copy(tabs = emptyList()))))
+        val model = start(session)
+        advanceUntilIdle()
+
+        val opened = async { model.createFirstTab("w1") }
+        val doubleTap = async { model.createFirstTab("w1") }
+        runCurrent()
+        assertTrue(opened.isActive)
+        val tabId = "new-tab"
+        val tab = Tab(id = tabId, workspaceId = "w1")
+        session.setSnapshot(snapshot(listOf(workspace("w1").copy(tabs = listOf(tab)))))
+
+        assertEquals(tabId, opened.await())
+        assertNull(doubleTap.await())
     }
 }

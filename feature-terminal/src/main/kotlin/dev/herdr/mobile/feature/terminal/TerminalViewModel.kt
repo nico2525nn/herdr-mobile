@@ -15,6 +15,7 @@ import dev.herdr.mobile.core.model.Tab
 import dev.herdr.mobile.core.model.TerminalColorScheme
 import dev.herdr.mobile.core.model.Workspace
 import dev.herdr.mobile.feature.terminal.theme.TerminalThemes
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -365,27 +366,36 @@ class TerminalViewModel(
         workspaceId: String,
         label: String?,
         targetGeneration: Long = client.targetGeneration,
-    ) {
-        viewModelScope.launch {
-            runCatching { client.createTabAt(workspaceId, label, true, targetGeneration) }
-                .onSuccess { tabId ->
-                    if (client.targetGeneration != targetGeneration) return@onSuccess
-                    // The snapshot lacks the new tab until the structural event
-                    // (or refetch) lands: wait for it, or openTab's lookup
-                    // silently returns and the new tab never opens.
-                    client.refresh()
-                    val deadline = System.currentTimeMillis() + 5_000
-                    while (System.currentTimeMillis() < deadline) {
-                        if (client.state.value.snapshot?.tab(tabId) != null) break
-                        kotlinx.coroutines.delay(150)
-                    }
-                    // The snapshot wait can span a host switch; re-check
-                    // before resolving the new tab on the new host.
-                    if (client.targetGeneration != targetGeneration) return@onSuccess
-                    openTab(workspaceId, tabId)
+    ): Job = viewModelScope.launch {
+        runCatching { client.createTabAt(workspaceId, label, true, targetGeneration) }
+            .onSuccess { tabId ->
+                if (client.targetGeneration != targetGeneration) return@onSuccess
+                // The snapshot lacks the new tab until the structural event
+                // (or refetch) lands: wait for it, or openTab's lookup
+                // silently returns and the new tab never opens.
+                client.refresh()
+                val deadline = System.currentTimeMillis() + 5_000
+                while (System.currentTimeMillis() < deadline) {
+                    if (client.state.value.snapshot?.tab(tabId) != null) break
+                    kotlinx.coroutines.delay(150)
                 }
-                .onFailure { messageFlow.value = UiMessage.CommandFailed(UiMessage.CommandFailed.Command.CREATE_TAB, it.message) }
-        }
+                // The snapshot wait can span a host switch; re-check
+                // before resolving the new tab on the new host.
+                if (client.targetGeneration != targetGeneration) return@onSuccess
+                openTab(workspaceId, tabId)
+            }
+            .onFailure { messageFlow.value = UiMessage.CommandFailed(UiMessage.CommandFailed.Command.CREATE_TAB, it.message) }
+    }
+
+    private var openingEmpty: Job? = null
+
+    /**
+     * A Rex session outlives its last window: give the workspace a tab and
+     * open it. One at a time, so a double tap makes one tab.
+     */
+    fun openEmptyWorkspace(workspaceId: String, targetGeneration: Long) {
+        if (openingEmpty?.isActive == true) return
+        openingEmpty = createTab(workspaceId, label = null, targetGeneration)
     }
 
     fun closeTab(workspaceId: String, tabId: String, targetGeneration: Long = client.targetGeneration) {

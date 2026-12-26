@@ -281,6 +281,14 @@ internal fun WorkspaceCard(
                 handleModifier = handleModifier,
                 reorderable = reorderable,
             )
+            if (workspace.tabs.isEmpty()) {
+                Text(
+                    text = "No tabs. Tap to open a shell.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             if (workspace.tabs.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 FlowRow(

@@ -70,7 +70,10 @@ internal fun TerminalRails(
             val workspace = snapshot.workspace(workspaceId) ?: return@WorkspaceRail
             val tab = workspace.tabs.firstOrNull { it.id == workspace.activeTabId }
                 ?: workspace.tabs.firstOrNull()
-                ?: return@WorkspaceRail
+            if (tab == null) {
+                viewModel.openEmptyWorkspace(workspaceId, state.targetGeneration)
+                return@WorkspaceRail
+            }
             val pane = tab.activePane ?: return@WorkspaceRail
             viewModel.openTarget(TerminalTarget(workspaceId, tab.id, pane.id))
         },

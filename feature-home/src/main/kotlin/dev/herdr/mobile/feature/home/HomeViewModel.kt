@@ -10,11 +10,14 @@ import dev.herdr.mobile.core.model.Versions
 import dev.herdr.mobile.core.network.HerdrClient
 import dev.herdr.mobile.core.network.HerdrSession
 import dev.herdr.mobile.core.network.HerdrClientState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What Home renders. One screen, one state, no fake selection anywhere. */
 data class HomeUiState(
@@ -106,6 +109,31 @@ class HomeViewModel(
         viewModelScope.launch {
             if (client.targetGeneration != generation) return@launch
             block(generation)
+        }
+    }
+
+    private val openingEmpty = mutableSetOf<String>()
+
+    /**
+     * A Rex session outlives its last window, so a workspace can have no tab
+     * to open. Creates one and returns its id once the snapshot has it, or
+     * null when that failed or a tap is already being answered.
+     */
+    suspend fun createFirstTab(workspaceId: String): String? {
+        val generation = uiState.value.targetGeneration
+        if (client.targetGeneration != generation || !openingEmpty.add(workspaceId)) return null
+        try {
+            val tabId = client.createTabAt(workspaceId, null, true, generation)
+            client.refresh()
+            withTimeoutOrNull(5_000) { client.state.first { it.snapshot?.tab(tabId) != null } }
+            return tabId.takeIf { client.targetGeneration == generation }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _message.value = UiMessage.CommandFailed(UiMessage.CommandFailed.Command.CREATE_TAB, e.message)
+            return null
+        } finally {
+            openingEmpty.remove(workspaceId)
         }
     }
 

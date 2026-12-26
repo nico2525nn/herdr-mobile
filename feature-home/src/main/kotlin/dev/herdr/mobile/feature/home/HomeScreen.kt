@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdr.mobile.core.model.ConnectionState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import dev.herdr.mobile.core.designsystem.text
 
 /**
@@ -57,6 +59,7 @@ fun HomeScreen(
             viewModel.clearMessage()
         }
     }
+    val scope = rememberCoroutineScope()
     var tabMenu by remember { mutableStateOf<HomeTabMenuTarget?>(null) }
     var wsMenu by remember { mutableStateOf<HomeWsMenuTarget?>(null) }
     var showCreate by rememberSaveable { mutableStateOf(false) }
@@ -99,7 +102,14 @@ fun HomeScreen(
             HomeBody(
                 state = state,
                 viewModel = viewModel,
-                onOpenWorkspace = onOpenWorkspace,
+                onOpenWorkspace = { workspaceId, tabId ->
+                    if (state.snapshot?.workspace(workspaceId)?.tabs?.isEmpty() == true) {
+                        // Scoped to this screen: leaving Home drops the jump.
+                        scope.launch { viewModel.createFirstTab(workspaceId)?.let { onOpenWorkspace(workspaceId, it) } }
+                    } else {
+                        onOpenWorkspace(workspaceId, tabId)
+                    }
+                },
                 onOpenTab = onOpenTab,
                 screenOrigin = screenOrigin,
                 onTabMenu = { tabMenu = it },
