@@ -132,15 +132,6 @@ def diff(a, b):
     hist = ImageChops.difference(gray(a), gray(b)).histogram()
     return sum(hist[31:])
 
-def ink(path):
-    # Text pixels in the terminal band: dense output vs a bare prompt.
-    im = gray(path)
-    w, h = im.size
-    band = im.crop((0, int(h * 0.15), w, int(h * 0.65)))
-    hist = band.histogram()
-    bg = max(range(256), key=lambda v: hist[v])
-    return sum(c for v, c in enumerate(hist) if abs(v - bg) > 40)
-
 def rails(path):
     im = Image.open(path).convert("RGB")
     band = [im.getpixel((x, y)) for y in range(70, 260, 6) for x in range(0, im.width, 6)]
@@ -162,8 +153,6 @@ def green(path):
 cmd, args = sys.argv[1], sys.argv[2:]
 if cmd == "diff":
     print(diff(*args))
-elif cmd == "ink":
-    print(ink(*args))
 else:
     raise SystemExit(0 if {"rails": rails, "green": green}[cmd](*args) else 1)
 IMGPY
@@ -202,36 +191,21 @@ settle() {
   done
 }
 
-# A finished pane switch. A switch passes through still screens of its own:
-# the leaving frame, dimmed and held up to 600ms for the new pane's first
-# paint, then a blank or "Opening" surface while it attaches. Each is stable
-# for longer than two captures and far from the base, so a plain settle can
-# stop there. Require the arriving pane's ink range (measured: the less page
-# ~178k, tab two's `seq` output ~15k, the attach gap <1k) and a screen still
-# unchanged one second later.
-# settle_switch <out.png> <timeout> <base.png> <min-change> <ink-lo> <ink-hi>
-settle_switch() {
-  local out="$1" timeout="$2" base="$3" min="$4" lo="$5" hi="$6"
-  local held="$WORKDIR/.held.png" ink end=$((SECONDS + timeout))
-  while :; do
-    if settle "$out" 3 "$base" "$min"; then
-      ink=$(img ink "$out")
-      if (( ink >= lo && ink <= hi )); then
-        sleep 1
-        shot "$held"
-        if (( $(changed "$out" "$held") < STABLE_PX )); then
-          cp -f "$held" "$out"
-          return 0
-        fi
-      fi
-    fi
-    (( SECONDS >= end )) && return 1
-    sleep 0.15
-  done
+# The terminal's own text, from the debug build's activity dump: what the
+# engine holds, so a wait does not depend on how fast a loaded host paints.
+# Pixels are only checked where painting itself is the question.
+term_text() { adb_ shell dumpsys activity "$ACTIVITY" 2>/dev/null | tr -d '\r' | sed -n 's/^ *herdr-term|//p'; }
+term_has() { grep -qE "$1" <<<"$(term_text)"; }
+term_lacks() { ! term_has "$1"; }
+# The first LINE-nnnn on screen (tab one's less page), as a number.
+first_line() { term_text | sed -n 's/^LINE-0*\([0-9][0-9]*\) .*/\1/p' | head -1; }
+# Waits until the page has left line $1 and stopped moving; sets FIRST.
+page_moved() {
+  local last=""
+  FIRST="$(first_line)"
+  while [[ "$FIRST" != "$last" ]]; do last="$FIRST"; sleep 0.3; FIRST="$(first_line)"; done
+  [[ -n "$FIRST" && "$FIRST" != "$1" ]]
 }
-LESS_INK=100000      # tab one: the dense less page
-SEQ_INK_LO=5000      # tab two: short seq lines, above the attach gap
-SEQ_INK_HI=80000     # ... and well below the less page (dimmed or not)
 
 # One uiautomator round trip (dump straight to stdout), parsed as often as
 # needed. A dump costs ~2s on an emulator; never dump in a tight loop.
@@ -299,11 +273,8 @@ adb_ shell am force-stop "$PKG"
 adb_ shell am start -W -n "$ACTIVITY" >/dev/null
 adb_ shell am start -n "$PKG/dev.herdr.mobile.DebugOpenTargetActivity" \
   --es workspace "$WS" --es tab "$WS:t1" --es pane "$WS:p1" >/dev/null
-opened() {
-  settle "$WORKDIR/rails.png" 2 && img rails "$WORKDIR/rails.png" &&
-    (( $(img ink "$WORKDIR/rails.png") > LESS_INK ))
-}
-wait_for 20 opened || true
+wait_for 30 term_has '^LINE-0001 ' || fail "the pane's text never arrived"
+wait_for 6 settle "$WORKDIR/rails.png" 2 || true
 # Home also has rails-like ink: only the terminal has the keyboard button.
 if ! wait_for 30 ui_has 'content-desc="Terminal keyboard"'; then
   fail "the pane did not open (no terminal keyboard button)"
@@ -391,7 +362,9 @@ raise SystemExit(1)' 2>/dev/null || true)
 
   shot "$WORKDIR/tab-one.png"
   adb_ shell input tap $TWO_BOUNDS
-  settle_switch "$WORKDIR/tab-two.png" 12 "$WORKDIR/tab-one.png" 20000 "$SEQ_INK_LO" "$SEQ_INK_HI" || true
+  wait_for 30 term_has '^320$' && pass "tab two shows its own output" \
+    || fail "tab two never showed its output"
+  settle "$WORKDIR/tab-two.png" 6 "$WORKDIR/tab-one.png" 20000 || true
 
   if [[ -n "${TAB2_PANE:-}" ]] && (( HOST_MAX > 0 )); then
     read -r HOST_BEFORE _ HOST_VIEW <<< "$(pane_scroll "$TAB2_PANE")"
@@ -437,7 +410,8 @@ raise SystemExit(1)' 2>/dev/null || true)
   fi
 
   tab_tap "$ONE_BOUNDS" 1
-  settle_switch "$WORKDIR/back-to-one.png" 12 "$WORKDIR/tab-two.png" 20000 "$LESS_INK" 999999999 || true
+  wait_for 30 term_has '^LINE-' && pass "tab one is back" || fail "tab one never came back"
+  settle "$WORKDIR/back-to-one.png" 6 "$WORKDIR/tab-two.png" 20000 || true
   TAB_DELTA=$(changed "$WORKDIR/tab-one.png" "$WORKDIR/tab-two.png")
   if (( TAB_DELTA > 20000 )); then
     pass "tab switch replaces the terminal view ($TAB_DELTA px)"
@@ -449,29 +423,38 @@ else
 fi
 
 settle "$WORKDIR/scroll-before.png" 4 || true
+LINE0="$(first_line)"
 adb_ shell input touchscreen swipe 540 1400 540 1000 700
+if wait_for 15 page_moved "$LINE0"; then
+  MOVE1=$((FIRST - LINE0))
+  # The drag covers a quarter of the screen: one page, not one per message.
+  PAGE_LINES=$(term_text | grep -c '^LINE-')
+  if (( MOVE1 <= 2 * PAGE_LINES )); then
+    pass "one drag moves the page (${MOVE1} lines, ${PAGE_LINES} on screen)"
+  else
+    fail "one drag jumped ${MOVE1} lines with ${PAGE_LINES} on screen"
+  fi
+else
+  MOVE1=0
+  fail "one drag did not move the page (still at line ${LINE0:-none})"
+fi
 settle "$WORKDIR/scroll-after.png" 6 "$WORKDIR/scroll-before.png" "$SCROLL_THRESHOLD" || true
 DELTA=$(changed "$WORKDIR/scroll-before.png" "$WORKDIR/scroll-after.png")
-if (( DELTA > SCROLL_THRESHOLD )); then
-  pass "one drag moves the pane (${DELTA} px)"
-else
-  fail "one drag moved almost nothing (${DELTA} px) — scroll is dead for this pane"
-fi
+(( DELTA > SCROLL_THRESHOLD )) && pass "the move is painted (${DELTA} px)" \
+  || fail "the page moved but the screen barely changed (${DELTA} px)"
 
 # Repeatability: the same gesture must move a similar amount (the old bug was
 # wildly different distances per swipe).
+LINE1="$(first_line)"
 adb_ shell input touchscreen swipe 540 1400 540 1000 700
-settle "$WORKDIR/scroll-again.png" 6 "$WORKDIR/scroll-after.png" "$SCROLL_THRESHOLD" || true
-DELTA2=$(changed "$WORKDIR/scroll-after.png" "$WORKDIR/scroll-again.png")
-RATIO=$(python3 -c "print(abs($DELTA - $DELTA2) / max(1, max($DELTA, $DELTA2)))")
-if (( DELTA2 > SCROLL_THRESHOLD )); then
-  pass "the same gesture moves again (${DELTA2} px)"
+wait_for 15 page_moved "$LINE1" || true
+MOVE2=$((${FIRST:-$LINE1} - LINE1))
+settle "$WORKDIR/scroll-again.png" 6 || true
+if (( MOVE1 > 0 && MOVE2 > 0 && 100 * (MOVE1 > MOVE2 ? MOVE1 - MOVE2 : MOVE2 - MOVE1) <= 45 * (MOVE1 > MOVE2 ? MOVE1 : MOVE2) )); then
+  pass "the same gesture moves a similar distance (${MOVE1} then ${MOVE2} lines)"
 else
-  fail "second identical gesture moved ${DELTA2} px"
+  fail "scroll distance is unstable: ${MOVE1} then ${MOVE2} lines"
 fi
-python3 -c "import sys; sys.exit(0 if $RATIO < 0.45 else 1)" \
-  && pass "identical gestures move a similar distance (spread ${RATIO})" \
-  || fail "scroll distance is unstable: $DELTA vs $DELTA2 px"
 
 # ---------------------------------------------------------------- keyboard checks
 shot "$WORKDIR/pre-ime.png"
@@ -565,9 +548,9 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   api -X POST "$BASE_URL/v1/pane/$PANE/input" -H 'Content-Type: application/json' -d '{"text":"q"}' >/dev/null 2>&1 || true
   api -X POST "$BASE_URL/v1/pane/$PANE/input" -H 'Content-Type: application/json' -d '{"text":"seq 1 200\n"}' >/dev/null
   prompt_shown() {
-    settle "$WORKDIR/reconnect-before.png" 2 && green_prompt "$WORKDIR/reconnect-before.png"
+    term_has '^200$' && settle "$WORKDIR/reconnect-before.png" 2 && green_prompt "$WORKDIR/reconnect-before.png"
   }
-  wait_for 10 prompt_shown || true
+  wait_for 30 prompt_shown || true
   adb_ logcat -c
   if green_prompt "$WORKDIR/reconnect-before.png"; then
     pass "terminal prompt is visible before the reconnect"
@@ -603,8 +586,9 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   # A tab switch during the outage must not keep showing the old pane.
   if [[ -n "$TWO_BOUNDS" ]]; then
     adb_ shell input tap $TWO_BOUNDS
-    settle_switch "$WORKDIR/reconnect-other-tab.png" 12 "$WORKDIR/reconnect-down.png" 20000 0 999999999 || true
-    if green_prompt "$WORKDIR/reconnect-other-tab.png"; then
+    wait_for 15 term_lacks '^200$' || true
+    settle "$WORKDIR/reconnect-other-tab.png" 6 "$WORKDIR/reconnect-down.png" 20000 || true
+    if term_has '^200$' || green_prompt "$WORKDIR/reconnect-other-tab.png"; then
       fail "the old pane stayed on screen across the tab switch"
     else
       pass "tab switch during the outage leaves the old pane"
@@ -626,7 +610,7 @@ if [[ -n "$PRIVATE_DAEMON_PID" && -n "$PRIVATE_DAEMON_BIN" &&
   done
   if (( RESTARTED )); then
     restored() {
-      settle "$WORKDIR/reconnect-restored.png" 2 && green_prompt "$WORKDIR/reconnect-restored.png"
+      term_has '^200$' && settle "$WORKDIR/reconnect-restored.png" 2 && green_prompt "$WORKDIR/reconnect-restored.png"
     }
     # Measured 2-6s idle, up to 16s on a loaded host with a software GPU.
     if wait_for 30 restored; then

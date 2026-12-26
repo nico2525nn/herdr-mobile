@@ -114,7 +114,7 @@ internal fun WorkspaceList(
         contentPadding = ListPadding,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(items = reorder.order.value, key = { it.id }) { workspace ->
+        items(items = reorder.order, key = { it.id }) { workspace ->
             Box(modifier = Modifier.animateItem() then reorder.draggedModifier(workspace) { it.id }) {
                 RoutedWorkspaceCard(
                     workspace = workspace,

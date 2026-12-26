@@ -7,7 +7,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 use tracing::{debug, warn};
 
 use crate::herdr::HerdrClient;
-use crate::scroll_policy::{rows_to_pages, ScrollAction};
+use crate::scroll_policy::{PageGesture, ScrollAction};
 
 /// One `herdr terminal session control` child: NDJSON on stdin/stdout.
 ///
@@ -28,6 +28,7 @@ pub struct TerminalChild {
     pub pane_id: String,
     pub cols: u32,
     pub rows: u32,
+    page_gesture: PageGesture,
 }
 
 impl TerminalChild {
@@ -71,6 +72,7 @@ impl TerminalChild {
             pane_id: pane_id.to_string(),
             cols,
             rows,
+            page_gesture: PageGesture::default(),
         })
     }
 
@@ -103,9 +105,9 @@ impl TerminalChild {
             //
             // Herdr counts `lines` in PAGES here, while the client speaks
             // ROWS: divide by the attach grid so a 3-row swipe does not jump
-            // three screens. The page count is capped inside rows_to_pages.
+            // three screens.
             ScrollAction::PageKey { up, rows } => {
-                let pages = rows_to_pages(rows, self.rows);
+                let pages = self.page_gesture.pages(up, rows, self.rows, std::time::Instant::now());
                 (if up { "up" } else { "down" }, pages, "page_key")
             }
             // Wheel-routed apps (mouse tracking / AgentMatrix) get the wheel

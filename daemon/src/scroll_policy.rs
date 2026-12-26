@@ -11,12 +11,14 @@
 //!   not send PgUp into a shell.
 //!
 //! Requests arrive in ROWS. Neither fallback can scroll by rows (page keys
-//! move one screen, wheel events move an app-defined stride), so [rows_to_pages]
+//! move one screen, wheel events move an app-defined stride), so [PageGesture]
 //! converts for the page-key transports while the host-scroll path keeps rows
 //! and clamps them to an absolute offset with [host_scroll_target].
 //!
 //! Everything here is plain data: no PTY or session access, so both call sites
 //! and the tests share exactly one implementation.
+
+use std::time::{Duration, Instant};
 
 /// Which transport will carry the resulting action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +56,7 @@ pub struct ScrollRequest<'a> {
 pub enum ScrollAction {
     /// Send PgUp (`up`) or PgDn (`!up`) once per SCREEN of `rows` rows. The
     /// magnitude stays in rows: only the transport knows its viewport height,
-    /// so it converts to whole pages with [rows_to_pages].
+    /// so it converts to whole pages with [PageGesture].
     PageKey { up: bool, rows: u32 },
     /// Send wheel notches in the requested direction (negative = up).
     Wheel { notches: i64 },
@@ -70,22 +72,48 @@ pub const MAX_FALLBACK_PAGES: u32 = 3;
 /// xterm's conventional rows per wheel notch for mouse-reporting apps.
 const MOUSE_ROWS_PER_NOTCH: u64 = 3;
 
-/// Convert a ROW delta into whole page-key presses for a `viewport_rows`-row
-/// screen. Page keys are the only row-less scroll herdr-core can type and
-/// Herdr maps one page onto one screen, so rows must be divided, never passed
-/// through: a smaller-than-screen request still presses one page (never
-/// zero), and the result is capped at [MAX_FALLBACK_PAGES].
-pub fn rows_to_pages(rows: u32, viewport_rows: u32) -> u32 {
-    if rows == 0 {
-        return 0;
+/// Scrolls further apart than this belong to different gestures. The phone
+/// sends one message per 40 ms while a finger or fling moves.
+const GESTURE_GAP: Duration = Duration::from_millis(400);
+
+/// Turns a gesture's ROW deltas into whole page-key presses.
+///
+/// Page keys are the only row-less scroll herdr-core can type, and Herdr maps
+/// one page onto one screen, so rows are divided by the screen height. A
+/// gesture arrives as many small deltas: pages count over all of them. Rounding
+/// each delta up on its own moved `less` eight screens for one 11-row drag.
+#[derive(Debug, Default)]
+pub struct PageGesture {
+    up: bool,
+    rows: u64,
+    pages: u64,
+    last: Option<Instant>,
+}
+
+impl PageGesture {
+    /// Pages to press for `rows` more rows. A gesture's first rows press one
+    /// page at once, so a short swipe is never a no-op; the next page follows
+    /// when the finger has covered a whole screen. At most
+    /// [MAX_FALLBACK_PAGES] per call; a fling's excess is dropped.
+    pub fn pages(&mut self, up: bool, rows: u32, viewport_rows: u32, now: Instant) -> u32 {
+        if rows == 0 {
+            return 0;
+        }
+        let continues = self.up == up && self.last.is_some_and(|last| now.duration_since(last) < GESTURE_GAP);
+        if !continues {
+            *self = PageGesture { up, ..Default::default() };
+        }
+        self.last = Some(now);
+        self.rows += u64::from(rows);
+        let needed = match viewport_rows {
+            // Unknown geometry: never multiply a delta by a guessed height.
+            0 => 1,
+            viewport => self.rows.div_ceil(u64::from(viewport)),
+        };
+        let press = needed - self.pages;
+        self.pages = needed;
+        press.min(u64::from(MAX_FALLBACK_PAGES)) as u32
     }
-    // Unknown geometry: never multiply a delta by a guessed page height.
-    let pages = if viewport_rows == 0 {
-        1
-    } else {
-        u64::from(rows).div_ceil(u64::from(viewport_rows))
-    };
-    pages.clamp(1, u64::from(MAX_FALLBACK_PAGES)) as u32
 }
 
 /// Absolute host-scroll target for a row delta: `clamp(current ± rows, 0, max)`,
@@ -279,25 +307,27 @@ mod tests {
     }
 
     #[test]
-    fn rows_convert_to_whole_pages() {
-        // One screen == one page; partial screens round UP so a short swipe
-        // still moves the view instead of turning into a no-op.
-        assert_eq!(rows_to_pages(0, 40), 0);
-        assert_eq!(rows_to_pages(1, 40), 1);
-        assert_eq!(rows_to_pages(40, 40), 1);
-        assert_eq!(rows_to_pages(41, 40), 2);
-        assert_eq!(rows_to_pages(80, 40), 2);
-        // Unknown geometry still yields one page for a non-zero request.
-        assert_eq!(rows_to_pages(3, 0), 1);
-        assert_eq!(rows_to_pages(3, 1), 3);
+    fn one_gesture_pages_by_its_total_rows() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut gesture = PageGesture::default();
+        assert_eq!(gesture.pages(false, 0, 40, at(0)), 0);
+        // An 11-row drag in 40 ms pieces is one page, pressed at once.
+        let drag: Vec<u32> = (0..11).map(|n| gesture.pages(false, 1, 40, at(n * 40))).collect();
+        assert_eq!(drag, [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Past a whole screen, the same gesture pages again.
+        assert_eq!(gesture.pages(false, 30, 40, at(480)), 1);
+        // Turning back, or a new gesture after a pause, starts over.
+        assert_eq!(gesture.pages(true, 2, 40, at(520)), 1);
+        assert_eq!(gesture.pages(true, 2, 40, at(1_000)), 1);
     }
 
     #[test]
-    fn page_count_is_capped_against_fling_deltas() {
-        assert_eq!(rows_to_pages(100_000, 40), MAX_FALLBACK_PAGES);
-        assert_eq!(rows_to_pages(u32::MAX, 1), MAX_FALLBACK_PAGES);
-        // Under the cap the exact page count survives.
-        assert_eq!(rows_to_pages(120, 40), 3);
+    fn a_fling_is_capped_and_unknown_geometry_is_one_page() {
+        let now = Instant::now();
+        assert_eq!(PageGesture::default().pages(false, 100_000, 40, now), MAX_FALLBACK_PAGES);
+        assert_eq!(PageGesture::default().pages(false, 120, 40, now), 3);
+        assert_eq!(PageGesture::default().pages(false, 3, 0, now), 1);
     }
 
     #[test]

@@ -105,154 +105,14 @@ internal fun BottomInputPanel(
                 // With swipe disabled there is no other page switch. Keep the
                 // control scoped to that case so the normal PAGE flow stays
                 // swipe-only and the panel keeps its uncluttered height.
-                // M3 Expressive connected toggle buttons: one checked segment,
-                // shape and fill say which page is showing.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(
-                        ButtonGroupDefaults.ConnectedSpaceBetween,
-                        Alignment.End,
-                    ),
-                ) {
-                    pages.forEachIndexed { index, page ->
-                        val selected = pagerState.currentPage == index
-                        val label = when (page) {
-                            InputPanelPage.EXTRA_KEYS -> "Keys"
-                            InputPanelPage.CJK_INPUT -> "Input"
-                        }
-                        val select: () -> Unit = {
-                            pagerScope.launch { pagerState.animateScrollToPage(index) }
-                        }
-                        ToggleButton(
-                            checked = selected,
-                            onCheckedChange = { select() },
-                            shapes = when (index) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                pages.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            },
-                            // ToggleButton reports a Checkbox ("checked"), but this
-                            // picks a page: replace its semantics with a selected
-                            // tab. Pointer and key input are untouched.
-                            modifier = Modifier.clearAndSetSemantics {
-                                role = Role.Tab
-                                this.selected = selected
-                                text = AnnotatedString(label)
-                                onClick {
-                                    select()
-                                    true
-                                }
-                            },
-                        ) {
-                            Text(text = label, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
+                PageSwitcher(
+                    pages = pages,
+                    current = pagerState.currentPage,
+                    onSelect = { pagerScope.launch { pagerState.animateScrollToPage(it) } },
+                )
             }
-            if (pages.size > 1) {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxWidth(),
-                    userScrollEnabled = settings.swipeBehavior == SwipeBehavior.PAGE,
-                ) { index ->
-                    // The keys are Buttons: their touch targets swallow
-                    // horizontal drags, so a swipe that starts on a key never
-                    // reaches the pager. Claim horizontal drags in the Initial
-                    // pass (taps have no slop and still reach the buttons) and
-                    // drive the pager ourselves. This keeps panel switching
-                    // swipe-only, with no extra on-screen control.
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(pages.size, settings.swipeBehavior) {
-                                if (settings.swipeBehavior != SwipeBehavior.PAGE) {
-                                    return@pointerInput
-                                }
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(
-                                        requireUnconsumed = false,
-                                        pass = PointerEventPass.Initial,
-                                    )
-                                    var totalX = 0f
-                                    var totalY = 0f
-                                    var claimed = false
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        val change = event.changes
-                                            .firstOrNull { it.id == down.id } ?: break
-                                        if (change.isConsumed) {
-                                            // A vertical key detector owns this
-                                            // gesture, or Compose synthesized
-                                            // a consumed cancel.
-                                            return@awaitEachGesture
-                                        }
-                                        if (!change.pressed) break
-                                        val dx = change.position.x - change.previousPosition.x
-                                        val dy = change.position.y - change.previousPosition.y
-                                        if (!claimed) {
-                                            totalX += dx
-                                            totalY += dy
-                                            // Wait for real travel (2x slop)
-                                            // before deciding: a one-pixel
-                                            // horizontal lead at slop used to
-                                            // lock the pager through a later
-                                            // deep downward flick.
-                                            when (resolveDragAxis(
-                                                totalX,
-                                                totalY,
-                                                viewConfiguration.touchSlop * 2f,
-                                            )) {
-                                                DragAxis.HORIZONTAL -> claimed = true
-                                                DragAxis.VERTICAL ->
-                                                    // Vertical gesture belongs to
-                                                    // the extra-key flick.
-                                                    return@awaitEachGesture
-                                                DragAxis.NONE -> Unit
-                                            }
-                                        }
-                                        if (claimed) change.consume()
-                                    }
-                                    if (claimed) {
-                                        val target = (pagerState.currentPage +
-                                            if (totalX < 0) 1 else -1)
-                                            .coerceIn(0, pagerState.pageCount - 1)
-                                        pagerScope.launch {
-                                            pagerState.animateScrollToPage(target)
-                                        }
-                                    }
-                                }
-                            },
-                    ) {
-                    when (pages[index]) {
-                        InputPanelPage.EXTRA_KEYS -> ExtraKeysPanel(
-                            onKey = onExtraKey,
-                            armed = state.stickyModifiers,
-                            haptic = settings.hapticFeedback,
-                        )
-
-                        InputPanelPage.CJK_INPUT -> {
-                            val tabId = state.target?.tabId
-                            val draft by viewModel.cjkDraft(tabId).collectAsStateWithLifecycle()
-                            CjkInputPanel(
-                                text = draft,
-                                onTextChange = { viewModel.setCjkDraft(tabId, it) },
-                                onSend = {
-                                    onSendText(it)
-                                    viewModel.clearCjkDraft(tabId)
-                                },
-                                onBackspace = { onSendBytes(byteArrayOf(0x7F)) },
-                                focusRequester = cjkFocus,
-                                onFocusChanged = onCjkFocusChanged,
-                            )
-                        }
-                    }
-                    }
-                }
-            } else {
-                when (pages.first()) {
+            val content: @Composable (InputPanelPage) -> Unit = { page ->
+                when (page) {
                     InputPanelPage.EXTRA_KEYS -> ExtraKeysPanel(
                         onKey = onExtraKey,
                         armed = state.stickyModifiers,
@@ -276,6 +136,116 @@ internal fun BottomInputPanel(
                     }
                 }
             }
+            if (pages.size > 1) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth(),
+                    userScrollEnabled = settings.swipeBehavior == SwipeBehavior.PAGE,
+                ) { index ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pageSwipe(enabled = settings.swipeBehavior == SwipeBehavior.PAGE) { step ->
+                                val target = (pagerState.currentPage + step).coerceIn(0, pagerState.pageCount - 1)
+                                pagerScope.launch { pagerState.animateScrollToPage(target) }
+                            },
+                    ) {
+                        content(pages[index])
+                    }
+                }
+            } else {
+                content(pages.first())
+            }
         }
+    }
+}
+
+/**
+ * M3 Expressive connected toggle buttons: one checked segment, shape and fill
+ * say which page is showing.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PageSwitcher(pages: List<InputPanelPage>, current: Int, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(
+            ButtonGroupDefaults.ConnectedSpaceBetween,
+            Alignment.End,
+        ),
+    ) {
+        pages.forEachIndexed { index, page ->
+            val selected = current == index
+            val label = when (page) {
+                InputPanelPage.EXTRA_KEYS -> "Keys"
+                InputPanelPage.CJK_INPUT -> "Input"
+            }
+            ToggleButton(
+                checked = selected,
+                onCheckedChange = { onSelect(index) },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    pages.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                // ToggleButton reports a Checkbox ("checked"), but this
+                // picks a page: replace its semantics with a selected
+                // tab. Pointer and key input are untouched.
+                modifier = Modifier.clearAndSetSemantics {
+                    role = Role.Tab
+                    this.selected = selected
+                    text = AnnotatedString(label)
+                    onClick {
+                        onSelect(index)
+                        true
+                    }
+                },
+            ) {
+                Text(text = label, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+/**
+ * Switches pages with a horizontal swipe that starts on a key. The keys are
+ * Buttons, whose touch targets swallow horizontal drags before the pager sees
+ * them: claim those in the Initial pass (taps have no slop and still reach the
+ * buttons). [onSwipe] gets +1 or -1.
+ */
+private fun Modifier.pageSwipe(enabled: Boolean, onSwipe: (step: Int) -> Unit): Modifier = pointerInput(enabled) {
+    if (!enabled) return@pointerInput
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var totalX = 0f
+        var totalY = 0f
+        var claimed = false
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            // A vertical key detector owns this gesture, or Compose
+            // synthesized a consumed cancel.
+            if (change.isConsumed) return@awaitEachGesture
+            if (!change.pressed) break
+            if (!claimed) {
+                val delta = change.position - change.previousPosition
+                totalX += delta.x
+                totalY += delta.y
+                // Wait for real travel (2x slop) before deciding: a one-pixel
+                // horizontal lead at slop used to lock the pager through a
+                // later deep downward flick.
+                when (resolveDragAxis(totalX, totalY, viewConfiguration.touchSlop * 2f)) {
+                    DragAxis.HORIZONTAL -> claimed = true
+                    // Belongs to the extra-key flick.
+                    DragAxis.VERTICAL -> return@awaitEachGesture
+                    DragAxis.NONE -> Unit
+                }
+            }
+            if (claimed) change.consume()
+        }
+        if (claimed) onSwipe(if (totalX < 0) 1 else -1)
     }
 }

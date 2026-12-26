@@ -43,6 +43,7 @@ pub async fn bridge(mut socket: WebSocket, core: CoreClient, address: String, co
     // Current attachment geometry. The scroll path needs the row count to turn
     // a ROW delta into whole pages (one page = one screen).
     let mut viewport_rows = rows.max(1);
+    let mut page_gesture = scroll_policy::PageGesture::default();
     // Core's attach itself sets the terminal geometry. The Android view often
     // sends the same size again after its first layout; a redundant SIGWINCH
     // makes OMP replay its entire transcript a second time.
@@ -104,6 +105,7 @@ pub async fn bridge(mut socket: WebSocket, core: CoreClient, address: String, co
                             &mut attachment,
                             text.as_str(),
                             &mut viewport_rows,
+                            &mut page_gesture,
                             &mut last_size,
                         ).await? {
                             break;
@@ -152,6 +154,7 @@ async fn handle_control(
     attachment: &mut CoreAttachment,
     text: &str,
     viewport_rows: &mut u32,
+    page_gesture: &mut scroll_policy::PageGesture,
     last_size: &mut (u32, u32),
 ) -> Result<bool> {
     let Ok(value) = serde_json::from_str::<Value>(text) else { return Ok(false) };
@@ -201,7 +204,7 @@ async fn handle_control(
                 // equivalent for attached TUIs. The client's magnitude is in
                 // ROWS while one key press moves a whole screen, so divide by
                 // the attachment height (and cap) before typing.
-                let pages = scroll_policy::rows_to_pages(rows, *viewport_rows);
+                let pages = page_gesture.pages(up, rows, *viewport_rows, std::time::Instant::now());
                 let key: &[u8] = if up { b"\x1b[5~" } else { b"\x1b[6~" };
                 for _ in 0..pages {
                     attachment.send_data(key).await?;

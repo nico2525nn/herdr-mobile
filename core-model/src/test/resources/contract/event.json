@@ -1,0 +1,15 @@
+{
+  "at": "2026-12-26T00:00:00+00:00",
+  "detail": {
+    "hash": "cbf29ce484222325"
+  },
+  "label": "agents",
+  "message": "needs approval",
+  "paneId": "w1:p1",
+  "revision": 1832,
+  "seq": 18,
+  "status": "blocked",
+  "tabId": "w1:t1",
+  "type": "pane.status_changed",
+  "workspaceId": "w1"
+}

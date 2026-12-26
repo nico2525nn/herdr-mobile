@@ -250,6 +250,25 @@ pub struct SemanticEvent {
     pub detail: Option<serde_json::Value>,
 }
 
+impl SemanticEvent {
+    /// An event about the stream itself (`stream.ready`, `snapshot.required`).
+    pub fn stream(kind: &str, seq: i64, revision: i64) -> SemanticEvent {
+        SemanticEvent {
+            seq,
+            kind: kind.to_owned(),
+            at: crate::cache::now_rfc3339(),
+            workspace_id: None,
+            tab_id: None,
+            pane_id: None,
+            status: None,
+            label: None,
+            message: None,
+            revision: Some(revision),
+            detail: None,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Herdr-facing model (snake_case, maximally tolerant).
 // ---------------------------------------------------------------------------
@@ -497,5 +516,107 @@ mod tests {
         assert!(!version_is_newer("0.9.5", "0.9.5"));
         assert!(!version_is_newer("0.9.5", "0.9.3"));
         assert!(!version_is_newer("0.9.5", "garbage"));
+    }
+}
+
+/// The phone's DTOs are written by hand in `core-model`. These samples set
+/// every field; `WireContractTest.kt` decodes the same files strictly, so a
+/// field added, renamed or dropped on one side only fails a test there or
+/// here. Regenerate with `UPDATE_CONTRACT=1 cargo test wire_contract`.
+#[cfg(test)]
+mod wire_contract {
+    use super::*;
+
+    fn check(name: &str, value: &impl Serialize) {
+        let path = format!("{}/../core-model/src/test/resources/contract/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        let ours = serde_json::to_value(value).unwrap();
+        if std::env::var_os("UPDATE_CONTRACT").is_some() {
+            std::fs::write(&path, serde_json::to_string_pretty(&ours).unwrap() + "\n").unwrap();
+        }
+        let shared: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(ours, shared, "{name}.json no longer matches the daemon's model");
+    }
+
+    // No `..Default::default()` here: a new field must be given a value.
+    fn snapshot() -> SessionSnapshot {
+        let text = |value: &str| Some(value.to_owned());
+        let pane = Pane {
+            id: "w1:p1".into(),
+            tab_id: "w1:t1".into(),
+            workspace_id: "w1".into(),
+            label: text("build"),
+            title: text("cargo test"),
+            agent: text("codex"),
+            status: AgentStatus::Working,
+            cwd: text("/home/me/app"),
+            terminal_id: text("term_a"),
+            focused: true,
+            revision: 26,
+            tokens: [("k".to_owned(), "v".to_owned())].into(),
+            scroll: Some(ScrollInfo { offset_from_bottom: 7, max_offset_from_bottom: 400, viewport_rows: 52 }),
+            wheel_rows_per_event: Some(1.5),
+        };
+        let quiet = Pane { id: "w1:p2".into(), status: AgentStatus::Failed, focused: false, scroll: None, ..pane.clone() };
+        let tab = Tab {
+            id: "w1:t1".into(),
+            workspace_id: "w1".into(),
+            label: "agents".into(),
+            number: 2,
+            status: AgentStatus::Failed,
+            focused: true,
+            panes: vec![pane, quiet],
+        };
+        let workspace = Workspace {
+            id: "w1".into(),
+            label: "app".into(),
+            path: text("/home/me/app"),
+            home: text("/home/me"),
+            number: 1,
+            status: AgentStatus::Failed,
+            focused: true,
+            active_tab_id: text("w1:t1"),
+            tabs: vec![tab],
+            tokens: [("w".to_owned(), "x".to_owned())].into(),
+        };
+        SessionSnapshot {
+            revision: 1831,
+            seq: 90210,
+            captured_at: text("2026-12-26T00:00:00+00:00"),
+            herdr: HerdrInfo { version: text("0.9.5"), protocol: Some(22), binary: text("/bin/herdr") },
+            update: HerdrUpdate { latest_version: text("0.9.6"), error: text("offline"), last_checked_at: 1_766_700_000, notes: text("- fixes") },
+            focus: Focus { workspace_id: text("w1"), tab_id: text("w1:t1"), pane_id: text("w1:p1") },
+            workspaces: vec![workspace],
+        }
+    }
+
+    #[test]
+    fn snapshot_matches_the_shared_sample() {
+        check("snapshot", &snapshot());
+    }
+
+    #[test]
+    fn status_hash_matches_the_shared_sample() {
+        check("status-hash", &crate::cache::status_hash_of(&snapshot()));
+    }
+
+    #[test]
+    fn event_matches_the_shared_sample() {
+        let text = |value: &str| Some(value.to_owned());
+        check(
+            "event",
+            &SemanticEvent {
+                seq: 18,
+                kind: "pane.status_changed".into(),
+                at: "2026-12-26T00:00:00+00:00".into(),
+                workspace_id: text("w1"),
+                tab_id: text("w1:t1"),
+                pane_id: text("w1:p1"),
+                status: Some(AgentStatus::Blocked),
+                label: text("agents"),
+                message: text("needs approval"),
+                revision: Some(1832),
+                detail: Some(serde_json::json!({"hash": "cbf29ce484222325"})),
+            },
+        );
     }
 }

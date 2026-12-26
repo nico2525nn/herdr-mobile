@@ -1,0 +1,87 @@
+{
+  "capturedAt": "2026-12-26T00:00:00+00:00",
+  "focus": {
+    "paneId": "w1:p1",
+    "tabId": "w1:t1",
+    "workspaceId": "w1"
+  },
+  "herdr": {
+    "binary": "/bin/herdr",
+    "protocol": 22,
+    "version": "0.9.5"
+  },
+  "revision": 1831,
+  "seq": 90210,
+  "update": {
+    "error": "offline",
+    "lastCheckedAt": 1766700000,
+    "latestVersion": "0.9.6",
+    "notes": "- fixes"
+  },
+  "workspaces": [
+    {
+      "activeTabId": "w1:t1",
+      "focused": true,
+      "home": "/home/me",
+      "id": "w1",
+      "label": "app",
+      "number": 1,
+      "path": "/home/me/app",
+      "status": "failed",
+      "tabs": [
+        {
+          "focused": true,
+          "id": "w1:t1",
+          "label": "agents",
+          "number": 2,
+          "panes": [
+            {
+              "agent": "codex",
+              "cwd": "/home/me/app",
+              "focused": true,
+              "id": "w1:p1",
+              "label": "build",
+              "revision": 26,
+              "scroll": {
+                "maxOffsetFromBottom": 400,
+                "offsetFromBottom": 7,
+                "viewportRows": 52
+              },
+              "status": "working",
+              "tabId": "w1:t1",
+              "terminalId": "term_a",
+              "title": "cargo test",
+              "tokens": {
+                "k": "v"
+              },
+              "wheelRowsPerEvent": 1.5,
+              "workspaceId": "w1"
+            },
+            {
+              "agent": "codex",
+              "cwd": "/home/me/app",
+              "focused": false,
+              "id": "w1:p2",
+              "label": "build",
+              "revision": 26,
+              "status": "failed",
+              "tabId": "w1:t1",
+              "terminalId": "term_a",
+              "title": "cargo test",
+              "tokens": {
+                "k": "v"
+              },
+              "wheelRowsPerEvent": 1.5,
+              "workspaceId": "w1"
+            }
+          ],
+          "status": "failed",
+          "workspaceId": "w1"
+        }
+      ],
+      "tokens": {
+        "w": "x"
+      }
+    }
+  ]
+}

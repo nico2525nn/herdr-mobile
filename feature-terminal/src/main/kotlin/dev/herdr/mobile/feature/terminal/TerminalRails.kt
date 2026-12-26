@@ -185,9 +185,9 @@ internal fun WorkspaceRail(
         val indicator = rememberRailIndicator(
             listState = reorder.listState,
             selectedKey = selectedId,
-            selectedIndex = reorder.order.value.indexOfFirst { it.id == selectedId },
+            selectedIndex = reorder.order.indexOfFirst { it.id == selectedId },
             revealMarginPx = with(LocalDensity.current) { RailRevealMargin.toPx() },
-            draggingKey = { reorder.draggingKey.value },
+            draggingKey = { reorder.draggingKey },
         )
         LazyRow(
             state = reorder.listState,
@@ -203,7 +203,7 @@ internal fun WorkspaceRail(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(items = reorder.order.value, key = { it.id }) { workspace ->
+            items(items = reorder.order, key = { it.id }) { workspace ->
                 Box(modifier = Modifier.animateItem(placementSpec = railPlacement(reorder.isDragging(workspace) { it.id })) then reorder.draggedModifier(workspace) { it.id }) {
                     StatusChip(
                         label = workspace.label,
@@ -326,9 +326,9 @@ private fun TabChips(
     val indicator = rememberRailIndicator(
         listState = reorder.listState,
         selectedKey = selectedId,
-        selectedIndex = reorder.order.value.indexOfFirst { it.id == selectedId },
+        selectedIndex = reorder.order.indexOfFirst { it.id == selectedId },
         revealMarginPx = with(LocalDensity.current) { RailRevealMargin.toPx() },
-        draggingKey = { reorder.draggingKey.value },
+        draggingKey = { reorder.draggingKey },
     )
     LazyRow(
         state = reorder.listState,
@@ -345,7 +345,7 @@ private fun TabChips(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(items = reorder.order.value, key = { it.id }) { tab ->
+        items(items = reorder.order, key = { it.id }) { tab ->
             val harness = tab.harnessNames.joinToString(",").takeIf { it.isNotEmpty() }
             Box(modifier = Modifier.animateItem(placementSpec = railPlacement(reorder.isDragging(tab) { it.id })) then reorder.draggedModifier(tab) { it.id }) {
                 StatusChip(

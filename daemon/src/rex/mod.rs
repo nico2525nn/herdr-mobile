@@ -13,6 +13,8 @@
 
 pub mod conn;
 pub mod data;
+mod mirror;
+mod phone;
 pub mod terminal;
 
 use crate::sync::MutexExt;
@@ -25,8 +27,6 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc};
 use tracing::{info, warn};
-#[allow(unused_imports)]
-use tracing::debug;
 
 use crate::model::{AgentStatus, Pane, SemanticEvent, SessionSnapshot, Tab, Workspace};
 use conn::{unwrap_event, Envelope, RexConn, RexEvent};

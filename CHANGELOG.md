@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.1.0-beta.1 — 2026-12-26
+
+versionCode 115.
+
+- Panes without host scrollback (`less`, `vim`): one drag moves one screen. It moved about eight: the phone sends a drag as 40 ms deltas, and the daemon rounded each one up to a page. Pages now count over the whole gesture. Measured on the emulator: 180 lines before, 23 after.
+- Rex: input that Rex refuses now ends the stream, so the phone reattaches. Before, the screen kept updating while typing went nowhere. A program that exits during a resync keeps its real close reason.
+- The daemon's Rex and Herdr terminal bridges, API, cache and Herdr Core modules are split by role. No function there is longer than about 160 lines (the bridge was 422).
+- The terminal screen, terminal view, reorder gesture, input panel and app navigation are split into named parts. `GhosttyTerminalView` went from 2804 to about 1650 lines; the cell grid, painter, Kitty images, selection, scroll indicators, wheel stride and input connection are files of their own.
+- Wire contract: Rust and Kotlin check the same JSON samples of the snapshot, event and status hash (`core-model/src/test/resources/contract`). A field on one side only fails a test.
+- `tools/smoke.sh` waits for the terminal's text instead of counting pixels. Debug builds print it to `adb shell dumpsys activity`; release builds do not contain that code.
+- Verified: `tools/check.sh` 4/4; connected tests 34, 0 failures; `tools/ci.sh` 25 of 25, live session unchanged; `tools/rex-smoke.sh` 10/10; a private Rex server on the emulator (typing, local scroll, word selection, tab drag and menu); release assembly and lint.
+
 ## 3.0.2 — 2026-12-22
 
 versionCode 114.

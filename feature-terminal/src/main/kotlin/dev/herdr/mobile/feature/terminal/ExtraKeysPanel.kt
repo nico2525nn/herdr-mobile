@@ -16,7 +16,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -39,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.herdr.mobile.core.designsystem.HerdrMonoLabel
 import kotlin.math.abs
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -123,7 +122,7 @@ private fun RepeatableKeyButton(
     isArmed: Boolean,
     onPress: () -> Unit,
     modifier: Modifier = Modifier,
-    scope: kotlinx.coroutines.CoroutineScope,
+    scope: CoroutineScope,
     onFlickDown: (() -> Unit)? = null,
 ) {
     // Modifier toggles and single-shot keys (ESC/TAB) don't repeat: holding
@@ -131,63 +130,8 @@ private fun RepeatableKeyButton(
     // letters do. Dual-action keys never repeat (ambiguous which to repeat).
     val repeatable = onFlickDown == null && key.modifier == null && key.bytes != null &&
         key.label !in setOf("ESC", "TAB")
-    val interactions = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val dualAction = onFlickDown != null
-    // One pointer path for normal keys: down fires once, a hold repeats, and
-    // release cancels. The Button's onClick is reserved for keyboard/D-pad and
-    // the explicit semantics action for accessibility, so a pointer tap cannot
-    // be delivered twice by an asynchronous PressInteraction.
-    val nonDualPointer = Modifier.pointerInput(key) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val slop = viewConfiguration.touchSlop
-            var sent = false
-            var up = false
-            val holdJob = scope.launch {
-                // Wait for a real hold before sending: a horizontal page
-                // swipe that starts on a key must not type that key. A short
-                // tap sends on release; a hold sends at 400 ms and repeats.
-                delay(400)
-                if (!sent) {
-                    sent = true
-                    onPress()
-                }
-                if (repeatable) {
-                    while (true) {
-                        delay(60)
-                        onPress()
-                    }
-                }
-            }
-            try {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (change.isConsumed) return@awaitEachGesture
-                    if (!change.pressed) {
-                        // Compose's onCancelPointerInput synthesizes a
-                        // pressed=false, consumed event; it is not a tap.
-                        up = true
-                        break
-                    }
-                    val dx = change.position.x - change.previousPosition.x
-                    val dy = change.position.y - change.previousPosition.y
-                    if (abs(dx) > slop || abs(dy) > slop) {
-                        return@awaitEachGesture
-                    }
-                }
-            } finally {
-                holdJob.cancel()
-            }
-            // Send only on a real UP. Pointer cancellation (scroll takeover,
-            // screen disposal) must not turn into a key press.
-            if (up && !sent) onPress()
-        }
-    }
 
-    // Dual-action keys: a vertical-drag detector owns the gesture (the press
-    // interaction above stays silent for them). Release with net downward
-    // travel past slop = flick action; anything else = tap action.
     FilledTonalButton(
         // Pointer taps are handled by the pointer path. This click is the
         // hardware keyboard/D-pad path; the explicit semantics onClick handles
@@ -207,48 +151,10 @@ private fun RepeatableKeyButton(
         modifier = modifier
             .heightIn(min = 40.dp)
             .then(
-                if (dualAction) {
-                    Modifier.pointerInput(key) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var dx = 0f
-                            var dy = 0f
-                            var claimed = false
-                            val slop = viewConfiguration.touchSlop
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                // The panel pager claims horizontal drags in the
-                                // Initial pass; never turn a consumed swipe into
-                                // a flick on top of the page switch. Compose's
-                                // cancel synthesis is consumed with pressed=false,
-                                // so this also rejects a cancelled gesture.
-                                if (change.isConsumed) {
-                                    return@awaitEachGesture
-                                }
-                                dx += change.position.x - change.previousPosition.x
-                                dy += change.position.y - change.previousPosition.y
-                                if (!change.pressed) break
-                                if (!claimed && keyDragAxis(dx, dy, slop) == DragAxis.VERTICAL) {
-                                    // A horizontal lead is left to the pager:
-                                    // its threshold is higher, so a 1.6x lead
-                                    // followed by a deep downward flick still
-                                    // becomes vertical here. Once the pager
-                                    // claims, consumption cancels this path.
-                                    claimed = true
-                                }
-                                if (claimed) change.consume()
-                            }
-                            if (claimed) {
-                                // Past slop and the fixed 24dp travel threshold:
-                                // classify a short downward drag as a tap so a
-                                // tap near the edge never pages down.
-                                if (dy > 24.dp.toPx()) onFlickDown?.invoke() else onPress()
-                            }
-                        }
-                    }
+                if (onFlickDown != null) {
+                    Modifier.tapOrFlickDown(key, onTap = onPress, onFlickDown = onFlickDown)
                 } else {
-                    nonDualPointer
+                    Modifier.tapOrHold(key, repeatable, scope, onPress)
                 },
             )
             .onPreviewKeyEvent { event ->
@@ -264,32 +170,7 @@ private fun RepeatableKeyButton(
                     false
                 }
             }
-            // Sticky modifiers (SHIFT/CTRL/ALT) are latches, not one-shot
-            // keys: expose the armed state as checkable so TalkBack hears
-            // "checked"/"not checked" instead of only seeing a colour change.
-            // Button already supplies Role.Button; adding it again here would
-            // collide with that semantics node.
-            .semantics {
-                if (key.modifier != null) {
-                    toggleableState = if (isArmed) ToggleableState.On else ToggleableState.Off
-                }
-                if (!dualAction) {
-                    onClick(label = "Press ${key.label}") {
-                        onPress()
-                        true
-                    }
-                } else {
-                    // A downward flick is pointer-only by construction; expose
-                    // the alternate action so TalkBack and switch access can
-                    // reach PGDN without the gesture.
-                    customActions = listOf(
-                        CustomAccessibilityAction(label = "Page down") {
-                            onFlickDown?.invoke()
-                            true
-                        },
-                    )
-                }
-            },
+            .keySemantics(key, isArmed, onPress, onFlickDown),
         contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
         // Key caps are fills, never outlines: the chrome scheme gives every
         // terminal (pure black included) a cap colour one step off the
@@ -305,31 +186,175 @@ private fun RepeatableKeyButton(
                 contentColor = MaterialTheme.colorScheme.onSurface,
             )
         },
-        interactionSource = interactions,
     ) {
-        if (onFlickDown != null && key.flickDownLabel != null) {
-            // Dual label in one line: tap action + flick hint (two lines
-            // would stretch this button taller than its row siblings).
-            // "PGUP ↓PGDN" is too wide for a seventh of the panel and got
-            // ellipsized. The arrow is the whole hint (flick down for the
-            // alternate); screen readers still get the full description.
-            Text(
-                text = "${key.label}↓",
-                style = HerdrMonoLabel,
-                maxLines = 1,
-                autoSize = KeyCapAutoSize,
-                modifier = Modifier.semantics {
-                    contentDescription = "${key.label}, flick down for ${key.flickDownLabel}"
+        KeyCap(key, dual = dualAction)
+    }
+}
+
+/**
+ * One pointer path for normal keys: a tap sends on release, a hold sends at
+ * 400 ms and then repeats. The Button's onClick stays out of it, so a pointer
+ * tap cannot be delivered twice by an asynchronous PressInteraction.
+ */
+private fun Modifier.tapOrHold(
+    key: TerminalKeyEncoder.Key,
+    repeatable: Boolean,
+    scope: CoroutineScope,
+    onPress: () -> Unit,
+): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val slop = viewConfiguration.touchSlop
+        var sent = false
+        var up = false
+        val holdJob = scope.launch {
+            // Wait for a real hold before sending: a horizontal page
+            // swipe that starts on a key must not type that key. A short
+            // tap sends on release; a hold sends at 400 ms and repeats.
+            delay(400)
+            if (!sent) {
+                sent = true
+                onPress()
+            }
+            if (repeatable) {
+                while (true) {
+                    delay(60)
+                    onPress()
+                }
+            }
+        }
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (change.isConsumed) return@awaitEachGesture
+                if (!change.pressed) {
+                    // Compose's onCancelPointerInput synthesizes a
+                    // pressed=false, consumed event; it is not a tap.
+                    up = true
+                    break
+                }
+                val dx = change.position.x - change.previousPosition.x
+                val dy = change.position.y - change.previousPosition.y
+                if (abs(dx) > slop || abs(dy) > slop) {
+                    return@awaitEachGesture
+                }
+            }
+        } finally {
+            holdJob.cancel()
+        }
+        // Send only on a real UP. Pointer cancellation (scroll takeover,
+        // screen disposal) must not turn into a key press.
+        if (up && !sent) onPress()
+    }
+}
+
+/**
+ * Dual-action keys: a vertical-drag detector owns the gesture. Net downward
+ * travel on release is the flick, any other vertical drag the tap action. A
+ * plain tap is left to the Button.
+ */
+private fun Modifier.tapOrFlickDown(
+    key: TerminalKeyEncoder.Key,
+    onTap: () -> Unit,
+    onFlickDown: () -> Unit,
+): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var dx = 0f
+        var dy = 0f
+        var claimed = false
+        val slop = viewConfiguration.touchSlop
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            // The panel pager claims horizontal drags in the
+            // Initial pass; never turn a consumed swipe into
+            // a flick on top of the page switch. Compose's
+            // cancel synthesis is consumed with pressed=false,
+            // so this also rejects a cancelled gesture.
+            if (change.isConsumed) {
+                return@awaitEachGesture
+            }
+            dx += change.position.x - change.previousPosition.x
+            dy += change.position.y - change.previousPosition.y
+            if (!change.pressed) break
+            if (!claimed && keyDragAxis(dx, dy, slop) == DragAxis.VERTICAL) {
+                // A horizontal lead is left to the pager:
+                // its threshold is higher, so a 1.6x lead
+                // followed by a deep downward flick still
+                // becomes vertical here. Once the pager
+                // claims, consumption cancels this path.
+                claimed = true
+            }
+            if (claimed) change.consume()
+        }
+        if (claimed) {
+            // Past slop and the fixed 24dp travel threshold:
+            // classify a short downward drag as a tap so a
+            // tap near the edge never pages down.
+            if (dy > 24.dp.toPx()) onFlickDown() else onTap()
+        }
+    }
+}
+
+private fun Modifier.keySemantics(
+    key: TerminalKeyEncoder.Key,
+    isArmed: Boolean,
+    onPress: () -> Unit,
+    onFlickDown: (() -> Unit)?,
+): Modifier = this
+    // Sticky modifiers (SHIFT/CTRL/ALT) are latches, not one-shot
+    // keys: expose the armed state as checkable so TalkBack hears
+    // "checked"/"not checked" instead of only seeing a colour change.
+    // Button already supplies Role.Button; adding it again here would
+    // collide with that semantics node.
+    .semantics {
+        if (key.modifier != null) {
+            toggleableState = if (isArmed) ToggleableState.On else ToggleableState.Off
+        }
+        if (onFlickDown == null) {
+            onClick(label = "Press ${key.label}") {
+                onPress()
+                true
+            }
+        } else {
+            // A downward flick is pointer-only by construction; expose
+            // the alternate action so TalkBack and switch access can
+            // reach PGDN without the gesture.
+            customActions = listOf(
+                CustomAccessibilityAction(label = "Page down") {
+                    onFlickDown()
+                    true
                 },
             )
-        } else {
-            Text(
-                text = key.label,
-                style = HerdrMonoLabel,
-                maxLines = 1,
-                autoSize = KeyCapAutoSize,
-            )
         }
+    }
+
+@Composable
+private fun KeyCap(key: TerminalKeyEncoder.Key, dual: Boolean) {
+    if (dual && key.flickDownLabel != null) {
+        // Dual label in one line: tap action + flick hint (two lines
+        // would stretch this button taller than its row siblings).
+        // "PGUP ↓PGDN" is too wide for a seventh of the panel and got
+        // ellipsized. The arrow is the whole hint (flick down for the
+        // alternate); screen readers still get the full description.
+        Text(
+            text = "${key.label}↓",
+            style = HerdrMonoLabel,
+            maxLines = 1,
+            autoSize = KeyCapAutoSize,
+            modifier = Modifier.semantics {
+                contentDescription = "${key.label}, flick down for ${key.flickDownLabel}"
+            },
+        )
+    } else {
+        Text(
+            text = key.label,
+            style = HerdrMonoLabel,
+            maxLines = 1,
+            autoSize = KeyCapAutoSize,
+        )
     }
 }
 

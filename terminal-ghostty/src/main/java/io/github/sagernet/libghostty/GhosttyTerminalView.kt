@@ -8,11 +8,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -20,36 +17,27 @@ import android.text.InputType
 import android.util.AttributeSet
 import android.util.DisplayMetrics
 import android.util.Log
-import android.util.LruCache
 import android.util.TypedValue
-import android.view.ActionMode
 import android.view.Choreographer
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
-import android.view.Menu
-import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import android.widget.Magnifier
 import android.widget.OverScroller
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import android.provider.Settings as AndroidSettings
@@ -154,49 +142,29 @@ public class GhosttyTerminalView @JvmOverloads constructor(
      */
     public var programOwnsScroll: Boolean = false
 
-    /**
-     * Identifies the program whose wheel stride this view learns (its agent
-     * name, so a pane that switches from Codex to OpenCode switches stride),
-     * or null to not learn.
-     *
-     * A wheel notch has no length: the program decides how many rows it
-     * moves (Codex 1, Pi 2, OpenCode 3). A program-owned pane sends one notch
-     * per row of finger, as a desktop terminal does for a trackpad, and
-     * corrects from what the program really did:
-     * - while a gesture runs, each frame's shift over the notches sent so far
-     *   is a lower bound on the stride (notches still in flight only make it
-     *   smaller), so a larger stride takes effect within one round trip;
-     * - when the gesture settles, shift over notches is exact and replaces
-     *   the stride, up or down, so a changed program is followed after one
-     *   scroll. A gesture whose last notches moved nothing hit the program's
-     *   end and may only raise the stride.
-     */
-    public var wheelStrideKey: String? = null
+    /** Names the program whose wheel stride this view learns; see [WheelStride]. */
+    public var wheelStrideKey: String?
+        get() = wheelStride.key
+        set(value) {
+            wheelStride.key = value
+        }
 
-    private var strideProbeBefore: LongArray? = null
-    private var strideProbeNotches = 0
-    private var strideProbeLastShift = 0
-    private var strideProbeShiftAt = 0L
-    private var strideProbeNotchAt = 0L
-    private val strideProbeRunnable = Runnable { finishStrideProbe() }
+    private val strideSettleRunnable: Runnable = Runnable { wheelStride.settle() }
+    private val wheelStride: WheelStride = WheelStride(
+        context,
+        rowSignatures = { grid.rowSignatures() },
+        restartSettleTimer = {
+            removeCallbacks(strideSettleRunnable)
+            postDelayed(strideSettleRunnable, WheelStride.SETTLE_MS)
+        },
+    )
 
-    private fun effectiveWheelStride(): Int {
-        if (!programOwnsScroll) return MOUSE_WHEEL_ROWS_PER_NOTCH
-        return wheelStrideKey?.let { learnedStride(it) } ?: 1
+    private fun effectiveWheelStride(): Int =
+        if (programOwnsScroll) wheelStride.rowsPerNotch else MOUSE_WHEEL_ROWS_PER_NOTCH
+
+    private fun noteWheelNotches(notches: Int) {
+        if (programOwnsScroll) wheelStride.sent(notches)
     }
-
-    /** Learned rows per notch for [key]: this process's value, else the saved one. */
-    private fun learnedStride(key: String): Int? =
-        learnedWheelStrides[key] ?: savedStrides().getInt(key, 0).takeIf { it > 0 }
-
-    private fun recordStride(key: String, stride: Int) {
-        if (learnedWheelStrides[key] == stride) return
-        learnedWheelStrides[key] = stride
-        savedStrides().edit().putInt(key, stride).apply()
-    }
-
-    private fun savedStrides(): android.content.SharedPreferences =
-        context.getSharedPreferences(STRIDE_PREFS, Context.MODE_PRIVATE)
 
     private fun flushMouseWheel(handle: Long, col: Int, row: Int) {
         val (notches, remainder) = takeMouseWheelNotches(
@@ -233,70 +201,6 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         }
     }
 
-    private fun noteWheelNotches(notches: Int) {
-        if (wheelStrideKey == null || !programOwnsScroll || notches == 0) return
-        if (strideProbeBefore == null) {
-            strideProbeBefore = rowSignatures()
-            strideProbeNotches = 0
-            strideProbeLastShift = 0
-            strideProbeShiftAt = 0L
-        }
-        strideProbeNotches += notches
-        strideProbeNotchAt = SystemClock.uptimeMillis()
-        removeCallbacks(strideProbeRunnable)
-        postDelayed(strideProbeRunnable, STRIDE_PROBE_SETTLE_MS)
-    }
-
-    /** Each new frame during a gesture: raise the stride as soon as the program shows more. */
-    private fun checkStrideProbe() {
-        val before = strideProbeBefore ?: return
-        val key = wheelStrideKey ?: return
-        val shift = estimateRowShift(before, rowSignatures()) ?: return
-        if (shift == strideProbeLastShift) return
-        strideProbeLastShift = shift
-        strideProbeShiftAt = SystemClock.uptimeMillis()
-        val bound = wheelStrideLowerBound(shift, strideProbeNotches) ?: return
-        if (bound > effectiveWheelStride()) recordStride(key, bound)
-    }
-
-    private fun finishStrideProbe() {
-        val before = strideProbeBefore ?: return
-        val notches = strideProbeNotches
-        val movedToTheEnd = strideProbeShiftAt >= strideProbeNotchAt
-        strideProbeBefore = null
-        strideProbeNotches = 0
-        val key = wheelStrideKey ?: return
-        val shift = estimateRowShift(before, rowSignatures()) ?: return
-        val sample = wheelStrideSample(shift, notches) ?: return
-        val current = effectiveWheelStride()
-        if (sample > current || (sample < current && movedToTheEnd)) recordStride(key, sample)
-    }
-
-    /** One FNV-1a hash per grid row over its cell text; 0 for a blank row. */
-    private fun rowSignatures(): LongArray {
-        val out = LongArray(rows)
-        if (gridTextLength.size != rows * cols) return out
-        for (row in 0 until minOf(rows, gridRowChars.size)) {
-            val chars = gridRowChars[row]
-            var hash = -0x340d631b7bdddcdbL
-            var blank = true
-            val base = row * cols
-            for (col in 0 until cols) {
-                val length = gridTextLength[base + col]
-                val offset = gridTextOffset[base + col]
-                if (length == 0 || offset + length > chars.size) continue
-                for (k in offset until offset + length) {
-                    val ch = chars[k]
-                    if (ch != ' ') blank = false
-                    hash = (hash xor ch.code.toLong()) * 0x100000001b3L
-                }
-                hash = (hash xor col.toLong()) * 0x100000001b3L
-            }
-            out[row] = if (blank) 0L else hash or 1L
-        }
-        return out
-    }
-
     /** REMOTE_HOST: send row deltas to the server, which owns full history. */
     public var onRemoteScroll: ((rows: Int) -> Unit)? = null
 
@@ -308,7 +212,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
 
     private fun scrollLocally(handle: Long, deltaRows: Int) {
         GhosttyVt.nativeScroll(handle, deltaRows)
-        lastScrollActivityAt = SystemClock.uptimeMillis()
+        scrollIndicator.noteActivity()
         scheduleFrame()
         if (deltaRows < 0) {
             val bar = GhosttyVt.nativeScrollbar(handle)
@@ -319,13 +223,11 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     public var session: GhosttyTerminalSession? = null
         set(value) {
             if (field === value) return
-            if (selectionActive || actionMode != null) {
-                clearSelection()
+            if (selection.isShowing) {
+                selection.clear()
             }
             field?.detach(this)
-            kittyImages = emptyList()
-            kittyPlacementCount = 0
-            kittyCache.evictAll()
+            kitty.clear()
             composingText = null
             passwordInput = false
             field = value
@@ -341,7 +243,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             if (field == value) return
             field = value
             rebuildPaints()
-            if (selectionActive || actionMode != null) clearSelection()
+            if (selection.isShowing) selection.clear()
             updateGridGeometry(force = true)
         }
 
@@ -357,7 +259,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             if (clamped == field) return
             field = clamped
             rebuildPaints()
-            if (selectionActive || actionMode != null) clearSelection()
+            if (selection.isShowing) selection.clear()
             updateGridGeometry(force = true)
         }
 
@@ -367,10 +269,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
      * use [cellWidth]/[cellHeight].
      */
     public val cellSize: GhosttyCellSize
-        get() = GhosttyCellSize(baseCellWidth, baseCellHeight)
-
-    private var baseCellWidth = 1f
-    private var baseCellHeight = 1
+        get() = painter.baseCell
 
     /**
      * Below 1 while another client owns a remote grid wider than this view:
@@ -379,19 +278,13 @@ public class GhosttyTerminalView @JvmOverloads constructor(
      */
     private var remoteFitScale = 1f
 
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val italicPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val boldItalicPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val fillPaint = Paint()
-    private val cursorPaint = Paint()
-    private var cellWidth = 1f
-    private var cellHeight = 1
-    private var baseline = 0f
-    private val underlineThickness = max(1f, resources.displayMetrics.density)
-
-    private var cols = 80
-    private var rows = 24
+    internal val grid = CellGrid()
+    private val painter = GridPainter(resources.displayMetrics.density)
+    private val cursor = TerminalCursor()
+    internal val cellWidth: Float get() = painter.cellWidth
+    internal val cellHeight: Int get() = painter.cellHeight
+    private val cols: Int get() = grid.cols
+    private val rows: Int get() = grid.rows
 
     /** The remote grid the engine follows (Rex); 0 = the view's own fit. */
     private var remoteCols = 0
@@ -403,54 +296,12 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     private var bitmapGridOffsetY = 0
     private var snapshotBuffer: ByteBuffer? = null
 
-    private var gridForeground = IntArray(0)
-    private var gridBackground = IntArray(0)
-    private var gridTextOffset = IntArray(0)
-    private var gridTextLength = IntArray(0)
-    private var gridFlags = IntArray(0)
-    private var gridRowChars = emptyArray<CharArray>()
-    private var rowSelectionStart = IntArray(0)
-    private var rowSelectionEnd = IntArray(0)
-    private var rowSelectionEndWide = BooleanArray(0)
-
-    private var selectionActive = false
-    private var actionMode: ActionMode? = null
-    private var draggingHandle = HANDLE_NONE
-    private var dragAnchorCol = 0
-    private var dragAnchorRow = 0
-    private var dragBiasRows = 0
-    private var dragPastSlop = false
-    private var longPressX = 0f
-    private var longPressY = 0f
-    private var lastPressCol = 0
-    private var lastPressRow = 0
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private val handleDrawableStart = resolveHandleDrawable(android.R.attr.textSelectHandleLeft)
-    private val handleDrawableEnd = resolveHandleDrawable(android.R.attr.textSelectHandleRight)
-    private val magnifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Magnifier(this) else null
-
-    private fun dismissMagnifier() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) magnifier?.dismiss()
-    }
-
-    private var defaultBackground = 0xFF000000.toInt()
-    private var defaultForeground = 0xFFFFFFFF.toInt()
-    private var cursorColor = 0
-    private var cursorX = -1
-    private var cursorY = -1
-    private var previousCursorY = -1
-    private var dirtyMinRow = -1
-    private var dirtyMaxRow = -1
     private var lastDrawnCellHeight = 0
     private var lastDrawnGridWidth = 0
-    private var cursorStyle = CURSOR_STYLE_BLOCK
-    private var cursorVisible = false
-    private var cursorBlinks = false
 
     private var combiningAccent = 0
     private var secondaryMouseButton = 0
     private var primaryMouseDown = false
-    private var dragAnchorPending = false
 
     private val accessibilityManager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
     private var accessibilityTextPending = false
@@ -523,41 +374,17 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     private var flingLastY = 0
     private var gestureDownCol = 0
     private var gestureDownRow = 0
-    private var scrollbarTotal = 0L
-    private var scrollbarOffset = 0L
-    private var scrollbarLen = 0L
-    private var lastScrollActivityAt = 0L
-    private val scrollbarPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val jumpChipPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val jumpChipArrow = Path()
-    private val underlinePath = Path()
-    private val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val boxArc = RectF()
-
-    /** Decoded kitty images currently visible, drawn above the text. */
-    private class KittyImage(
-        val bitmap: Bitmap,
-        val source: Rect,
-        val dest: RectF,
-        val layer: Int,
-        val z: Int,
-    )
-    private var kittyImages: List<KittyImage> = emptyList()
-    private val kittyPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private data class KittyKey(val imageId: Int, val generation: Long)
-    private val kittyCache = object : LruCache<KittyKey, Bitmap>(64 * 1024 * 1024) {
-        override fun sizeOf(key: KittyKey, value: Bitmap): Int = value.byteCount
-    }
+    private val selection = TerminalSelection(this)
+    private val scrollIndicator = ScrollIndicator(resources.displayMetrics.density)
+    private val kitty = KittyImages()
 
     /** Test/diagnostic hook: visible placements decoded for the last frame. */
-    internal var kittyPlacementCount: Int = 0
-        private set
+    internal val kittyPlacementCount: Int get() = kitty.count
 
     internal fun refreshKittyForTest() {
-        session?.withTerminal { updateKittyImages(it) }
+        session?.withTerminal { kitty.update(it, cellWidth, cellHeight) }
     }
-    private var jumpChipCenterX = 0f
-    private var jumpChipCenterY = 0f
+
     private val flingRunnable = object : Runnable {
         override fun run() {
             if (!scroller.computeScrollOffset()) {
@@ -588,18 +415,13 @@ public class GhosttyTerminalView @JvmOverloads constructor(
 
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 val handled = session?.withTerminal { handle ->
-                    if (localScrollUi &&
-                        scrollbarTotal > 0 && scrollbarOffset + scrollbarLen < scrollbarTotal
-                    ) {
-                        val slop = JUMP_CHIP_RADIUS_DP * JUMP_CHIP_TAP_SLOP_SCALE * resources.displayMetrics.density
-                        if (hypot(e.x - jumpChipCenterX, e.y - jumpChipCenterY) <= slop) {
-                            GhosttyVt.nativeScrollToBottom(handle)
-                            scheduleFrame()
-                            return@withTerminal true
-                        }
+                    if (localScrollUi && scrollIndicator.hitsJumpChip(e.x, e.y)) {
+                        GhosttyVt.nativeScrollToBottom(handle)
+                        scheduleFrame()
+                        return@withTerminal true
                     }
-                    if (selectionActive || actionMode != null) {
-                        clearSelection()
+                    if (selection.isShowing) {
+                        selection.clear()
                         return@withTerminal true
                     }
                     false
@@ -612,7 +434,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 }
                 session?.withTerminal { handle ->
                     if (GhosttyVt.nativeViewportState(handle) and GhosttyVt.VIEWPORT_MOUSE_TRACKING != 0) {
-                        val col = (e.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                        val col = colAt(e.x)
                         val row = rowAt(e.y)
                         sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_PRESS, GhosttyVt.MOUSE_BUTTON_LEFT, col, row)
                         sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_RELEASE, GhosttyVt.MOUSE_BUTTON_LEFT, col, row)
@@ -624,39 +446,18 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             override fun onLongPress(e: MotionEvent) {
                 if (scaleDetector.isInProgress) return
                 session?.withTerminal { handle ->
-                    lastPressCol = (e.x / cellWidth).toInt().coerceIn(0, cols - 1)
-                    lastPressRow = rowAt(e.y)
+                    val col = colAt(e.x)
+                    val row = rowAt(e.y)
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    val link = GhosttyVt.nativeHyperlinkAt(handle, lastPressCol, lastPressRow)
+                    val link = GhosttyVt.nativeHyperlinkAt(handle, col, row)
                         ?.toString(Charsets.UTF_8)
-                        ?: if (urlDetectionEnabled) detectUrlAt(lastPressRow, lastPressCol) else null
+                        ?: if (urlDetectionEnabled) grid.urlAt(row, col, urlPattern) else null
                     // Selecting text wins over opening a link; a link menu is
                     // only the fallback when there is nothing to select.
-                    // Drop cached row ranges so the first drag cannot adopt the
-                    // previous selection's anchor before the new frame lands.
-                    rowSelectionStart.fill(-1)
-                    rowSelectionEnd.fill(-1)
-                    selectionActive = GhosttyVt.nativeSelectWord(handle, lastPressCol, lastPressRow)
+                    val selected = selection.selectWord(handle, col, row, e.x, e.y)
                     scheduleFrame()
-                    if (!selectionActive && link != null) {
-                        showLinkMenu(link)
-                        return@withTerminal
-                    }
-                    if (selectionActive) {
-                        draggingHandle = HANDLE_END
-                        // The word already extends before the pressed cell;
-                        // anchoring at the press point dropped that prefix as
-                        // soon as the user dragged the handle.
-                        dragAnchorCol = lastPressCol
-                        dragAnchorRow = lastPressRow
-                        dragAnchorPending = true
-                        dragBiasRows = 0
-                        dragPastSlop = false
-                        longPressX = e.x
-                        longPressY = e.y
-                    } else {
-                        startTerminalActionMode()
-                    }
+                    if (selected) return@withTerminal
+                    if (link != null) showLinkMenu(link) else selection.showMenu()
                 }
             }
 
@@ -671,7 +472,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                     if (e2.isFromSource(InputDevice.SOURCE_MOUSE) &&
                         GhosttyVt.nativeViewportState(handle) and GhosttyVt.VIEWPORT_MOUSE_TRACKING != 0
                     ) {
-                        val col = (e2.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                        val col = colAt(e2.x)
                         val row = rowAt(e2.y)
                         sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_MOTION, GhosttyVt.MOUSE_BUTTON_LEFT, col, row)
                         return@withTerminal true
@@ -764,41 +565,13 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         rebuildPaints()
     }
 
-    private fun resolveHandleDrawable(attr: Int): Drawable? {
-        val value = TypedValue()
-        if (!context.theme.resolveAttribute(attr, value, true)) return null
-        if (value.resourceId == 0) return null
-        return context.getDrawable(value.resourceId)
-    }
-
     private fun rebuildPaints() {
-        textPaint.typeface = typeface
-        boldPaint.typeface = Typeface.create(typeface, Typeface.BOLD)
-        italicPaint.typeface = Typeface.create(typeface, Typeface.ITALIC)
-        boldItalicPaint.typeface = Typeface.create(typeface, Typeface.BOLD_ITALIC)
         val sizePx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
             fontSizeSp,
             resources.displayMetrics,
         )
-        for (paint in arrayOf(textPaint, boldPaint, italicPaint, boldItalicPaint)) {
-            paint.textSize = sizePx
-        }
-        val base = measureCellSize(textPaint)
-        baseCellWidth = base.widthPx
-        baseCellHeight = base.heightPx
-        if (remoteFitScale < 1f) {
-            for (paint in arrayOf(textPaint, boldPaint, italicPaint, boldItalicPaint)) {
-                paint.textSize = sizePx * remoteFitScale
-            }
-            val drawn = measureCellSize(textPaint)
-            cellWidth = drawn.widthPx
-            cellHeight = drawn.heightPx
-        } else {
-            cellWidth = base.widthPx
-            cellHeight = base.heightPx
-        }
-        baseline = -textPaint.fontMetrics.ascent
+        painter.setFont(typeface, sizePx, remoteFitScale)
     }
 
     /**
@@ -807,8 +580,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
      * the remote columns in the view width. Returns true when it changed.
      */
     private fun updateRemoteFitScale(): Boolean {
-        val wanted = if (remoteCols > 0 && width > 0 && remoteCols * baseCellWidth > width) {
-            (width / (remoteCols * baseCellWidth)).coerceAtLeast(MIN_REMOTE_FIT_SCALE)
+        val wanted = if (remoteCols > 0 && width > 0 && remoteCols * painter.baseCell.widthPx > width) {
+            (width / (remoteCols * painter.baseCell.widthPx)).coerceAtLeast(MIN_REMOTE_FIT_SCALE)
         } else {
             1f
         }
@@ -901,8 +674,6 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     private var wheelRowAccumulator = 0f
     private var mouseWheelAccumulator = 0
 
-
-
     /** One gesture must not turn a 1-row drag into a whole screenful. */
     private fun flushPages(force: Boolean) {
         val threshold = max(1, rows / 2)
@@ -935,8 +706,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             listener?.onFinishedSessionKey(this)
             return
         }
-        if (selectionActive) clearSelection()
-        if (scrollbarOffset + scrollbarLen < scrollbarTotal) {
+        if (selection.active) selection.clear()
+        if (!scrollIndicator.atBottom) {
             activeSession.withTerminal { handle ->
                 GhosttyVt.nativeScrollToBottom(handle)
                 scheduleFrame()
@@ -1008,9 +779,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val density = resources.displayMetrics.density
-        jumpChipCenterX = w - JUMP_CHIP_CENTER_OFFSET_DP * density
-        jumpChipCenterY = h - JUMP_CHIP_CENTER_OFFSET_DP * density
+        scrollIndicator.onViewSize(w, h)
         if (h <= 0) return
         // The IME changes the view height but not a remote grid: re-pan now
         // rather than on the next output frame.
@@ -1052,8 +821,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             val fitRows = size.rowsFor(gridHeight)
             val rescaled = updateRemoteFitScale()
             val changed = remoteCols != cols || remoteRows != rows
-            cols = remoteCols
-            rows = remoteRows
+            grid.cols = remoteCols
+            grid.rows = remoteRows
             if (gridHeight == height) activeSession.resize(fitCols, fitRows, size.widthPx.roundToInt(), size.heightPx)
             if (changed || rescaled || force || bitmap == null) {
                 allocateGridBuffers()
@@ -1066,8 +835,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         val newCols = size.columnsFor(width)
         val newRows = size.rowsFor(gridHeight)
         val changed = newCols != cols || newRows != rows
-        cols = newCols
-        rows = newRows
+        grid.cols = newCols
+        grid.rows = newRows
         val settled = gridHeight == height
         if (changed || force || bitmap == null) {
             val viewportBefore = viewportOffset()
@@ -1123,7 +892,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
      * when the engine follows a remote grid taller than the view, a pan that
      * keeps the cursor on screen.
      */
-    private val gridOffsetY: Float
+    internal val gridOffsetY: Float
         get() = transitionOffsetY + remotePanY
 
     /** Rows of a taller remote grid hidden above the view, in pixels. */
@@ -1144,8 +913,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     private fun followCursorPan(): Boolean {
         val overflow = remoteOverflowPx
         var pan = remotePanPx.coerceIn(0, overflow)
-        if (overflow > 0 && cursorY in 0 until rows && cellHeight > 0) {
-            val top = cursorY * cellHeight
+        if (overflow > 0 && cursor.y in 0 until rows && cellHeight > 0) {
+            val top = cursor.y * cellHeight
             val bottom = top + cellHeight
             if (top < pan) pan = top
             if (bottom > pan + height) pan = bottom - height
@@ -1171,6 +940,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             return transitionShiftPx * remaining * remaining
         }
 
+    private fun colAt(x: Float): Int = (x / cellWidth).toInt().coerceIn(0, cols - 1)
+
     private fun rowAt(y: Float): Int = ((y - gridOffsetY) / cellHeight).toInt().coerceIn(0, rows - 1)
 
     private fun allocateGridBuffers() {
@@ -1185,31 +956,17 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             val heightPx = max(gridHeightPx, currentBitmap?.height ?: 0)
             bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888).also {
                 bitmapCanvas = Canvas(it).apply {
-                    drawColor(defaultBackground)
+                    drawColor(painter.defaultBackground)
                     if (currentBitmap != null) drawBitmap(currentBitmap, 0f, 0f, null)
                 }
             }
         }
         val capacity = HEADER_BYTES +
-            rows * (ROW_HEADER_BYTES + cols * CELL_RECORD_BYTES + cols * TEXT_UNITS_PER_CELL * 2 + 4)
+            rows * (CellGrid.ROW_HEADER_BYTES + cols * CellGrid.CELL_RECORD_BYTES + cols * TEXT_UNITS_PER_CELL * 2 + 4)
         if ((snapshotBuffer?.capacity() ?: 0) < capacity) {
             snapshotBuffer = ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN)
         }
-        if (gridForeground.size != rows * cols) {
-            gridForeground = IntArray(rows * cols)
-            gridBackground = IntArray(rows * cols)
-            gridTextOffset = IntArray(rows * cols)
-            gridTextLength = IntArray(rows * cols)
-            gridFlags = IntArray(rows * cols)
-        }
-        if (gridRowChars.size != rows) {
-            gridRowChars = Array(rows) { CharArray(0) }
-        }
-        if (rowSelectionStart.size != rows) {
-            rowSelectionStart = IntArray(rows) { -1 }
-            rowSelectionEnd = IntArray(rows) { -1 }
-            rowSelectionEndWide = BooleanArray(rows)
-        }
+        grid.allocate()
     }
 
     private val kittyTickRunnable = Runnable { scheduleFrame() }
@@ -1228,6 +985,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         updateGridGeometry(force = true)
         scheduleFrame()
     }
+
+    internal fun noteScrollActivity() = scrollIndicator.noteActivity()
 
     internal fun scheduleFrame() {
         if (framePending || !isAttachedToWindow) return
@@ -1264,7 +1023,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             // Images composite into the persistent bitmap; a partial dirty
             // frame would stamp them over already-drawn glyphs. Full frames
             // also erase deleted images.
-            if (kittyImages.isNotEmpty()) GhosttyVt.nativeForceFullRepaint(handle)
+            if (!kitty.isEmpty()) GhosttyVt.nativeForceFullRepaint(handle)
             val rowCount = GhosttyVt.nativeSnapshot(handle, buffer)
             if (rowCount == SNAPSHOT_SYNC_DEFERRED) {
                 removeCallbacks(syncRetryRunnable)
@@ -1272,11 +1031,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 return
             }
             if (rowCount < 0) return
-            GhosttyVt.nativeScrollbar(handle)?.let { scrollbar ->
-                scrollbarTotal = scrollbar[0]
-                scrollbarOffset = scrollbar[1]
-                scrollbarLen = scrollbar[2]
-            }
+            GhosttyVt.nativeScrollbar(handle)?.let(scrollIndicator::update)
 
             buffer.position(0)
             val version = buffer.int
@@ -1287,18 +1042,17 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             val dirtyKind = buffer.int
             val snapshotCols = buffer.int
             buffer.int
-            defaultBackground = buffer.int
-            defaultForeground = buffer.int
-            previousCursorY = cursorY
-            cursorX = buffer.int
-            cursorY = buffer.int
-            dirtyMinRow = -1
-            dirtyMaxRow = -1
-            cursorStyle = buffer.int
-            cursorVisible = buffer.int != 0
+            painter.defaultBackground = buffer.int
+            painter.defaultForeground = buffer.int
+            cursor.previousY = cursor.y
+            cursor.x = buffer.int
+            cursor.y = buffer.int
+            grid.resetDirty()
+            cursor.style = buffer.int
+            cursor.visible = buffer.int != 0
             buffer.int
-            cursorBlinks = buffer.int != 0
-            cursorColor = buffer.int
+            cursor.blinks = buffer.int != 0
+            cursor.color = buffer.int
             val truncated = buffer.int != 0
             passwordInput = buffer.int != 0
             syncBlinkTimer()
@@ -1306,10 +1060,10 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             val save = canvas.save()
             canvas.translate(0f, bitmapGridOffsetY.toFloat())
             canvas.clipRect(0, 0, gridWidthPx, gridHeightPx)
-            if (dirtyKind == DIRTY_FULL) canvas.drawColor(defaultBackground)
-            val hadKittyImages = kittyImages.isNotEmpty()
-            updateKittyImages(handle)
-            if (!hadKittyImages && kittyImages.isNotEmpty()) {
+            if (dirtyKind == DIRTY_FULL) canvas.drawColor(painter.defaultBackground)
+            val hadKittyImages = !kitty.isEmpty()
+            kitty.update(handle, cellWidth, cellHeight)
+            if (!hadKittyImages && !kitty.isEmpty()) {
                 // First frame that sees an image may have been partial; force
                 // one full repaint so below-text pixels are composited cleanly.
                 scheduleFrame()
@@ -1317,7 +1071,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             // Schedule the animation's next frame through renderFrame (the
             // old postInvalidateDelayed only repainted cached bitmaps, so an
             // animated image froze after its first frame).
-            if (kittyImages.isNotEmpty()) {
+            if (!kitty.isEmpty()) {
                 val now = SystemClock.uptimeMillis()
                 val nextFrame = GhosttyVt.nativeKittyTick(handle, now)
                 if (nextFrame > now) {
@@ -1329,42 +1083,30 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             // text. Kitty images drawn into the bitmap must be composited
             // between the background and glyph passes; drawing them after the
             // bitmap put them over the text.
-            val rowsStart = buffer.position()
-            val hasLayer0 = kittyImages.any { it.layer == 0 }
-            val hasLayer1 = kittyImages.any { it.layer == 1 }
+            val hasLayer0 = kitty.hasLayer(0)
+            val hasLayer1 = kitty.hasLayer(1)
             if (hasLayer0 || hasLayer1) {
-                if (hasLayer0) drawKittyImages(canvas, 0f, layer = 0)
-                repeat(rowCount) {
-                    drawRowRecord(
-                        buffer,
-                        canvas,
-                        snapshotCols,
-                        drawText = false,
-                        skipDefaultFill = hasLayer0,
-                    )
-                }
+                val rowsStart = buffer.position()
+                if (hasLayer0) kitty.draw(canvas, 0f, layer = 0, gridWidthPx, gridHeightPx)
+                repeat(rowCount) { drawRow(buffer, canvas, snapshotCols, text = false, fillDefault = !hasLayer0) }
                 buffer.position(rowsStart)
-                if (hasLayer1) drawKittyImages(canvas, 0f, layer = 1)
-                repeat(rowCount) {
-                    drawRowRecord(buffer, canvas, snapshotCols, drawBackground = false)
-                }
+                if (hasLayer1) kitty.draw(canvas, 0f, layer = 1, gridWidthPx, gridHeightPx)
+                repeat(rowCount) { drawRow(buffer, canvas, snapshotCols, background = false) }
             } else {
-                repeat(rowCount) { drawRowRecord(buffer, canvas, snapshotCols) }
+                repeat(rowCount) { drawRow(buffer, canvas, snapshotCols) }
             }
             canvas.restoreToCount(save)
-            if (selectionActive) {
-                if (selectionBounds() == null) clearSelection() else invalidateActionModeContentRect()
-            }
+            selection.onFrame()
             // Paint only the rows the engine marked dirty. The persistent
             // bitmap still holds every other row, so a full-surface blit was
             // pure fill cost on an echoed keystroke. Selection handles, kitty
             // layers, smooth transitions and geometry changes need the whole
             // view, so they keep the old full invalidate path.
             val panMoved = followCursorPan()
-            checkStrideProbe()
+            wheelStride.frameDrawn()
             val canPartial = !panMoved && dirtyKind != DIRTY_FULL && rowCount > 0 &&
-                kittyImages.isEmpty() && !selectionActive &&
-                scrollbarOffset + scrollbarLen >= scrollbarTotal &&
+                kitty.isEmpty() && !selection.active &&
+                scrollIndicator.atBottom &&
                 transitionShiftPx == 0f &&
                 lastDrawnCellHeight == cellHeight && lastDrawnGridWidth == gridWidthPx
             if (canPartial) {
@@ -1372,10 +1114,10 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 val band = dirtyPaintBand(
                     full = false,
                     rowCount = rowCount,
-                    dirtyMinRow = dirtyMinRow,
-                    dirtyMaxRow = dirtyMaxRow,
-                    cursorY = cursorY,
-                    previousCursorY = previousCursorY,
+                    dirtyMinRow = grid.dirtyMinRow,
+                    dirtyMaxRow = grid.dirtyMaxRow,
+                    cursorY = cursor.y,
+                    previousCursorY = cursor.previousY,
                     cellHeight = cellHeight,
                     gridOffsetY = offset,
                     viewHeight = height,
@@ -1400,264 +1142,26 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         }
     }
 
-    private fun drawRowRecord(
+    private fun drawRow(
         buffer: ByteBuffer,
         canvas: Canvas,
         snapshotCols: Int,
-        drawBackground: Boolean = true,
-        drawText: Boolean = true,
-        skipDefaultFill: Boolean = false,
+        background: Boolean = true,
+        text: Boolean = true,
+        fillDefault: Boolean = true,
     ) {
-        val rowIndex = buffer.int
-        val selectionStart = buffer.int
-        val selectionEnd = buffer.int
-        val textUnits = buffer.int
-        val rowInGrid = rowIndex < rows
-        if (rowInGrid) {
-            if (dirtyMinRow < 0 || rowIndex < dirtyMinRow) dirtyMinRow = rowIndex
-            if (rowIndex > dirtyMaxRow) dirtyMaxRow = rowIndex
-            rowSelectionStart[rowIndex] = selectionStart
-            rowSelectionEnd[rowIndex] = selectionEnd
-            rowSelectionEndWide[rowIndex] = false
-        }
-        val cellsPosition = buffer.position()
-        val textPosition = cellsPosition + snapshotCols * CELL_RECORD_BYTES
-
-        buffer.position(textPosition)
-        if (rowInGrid && gridRowChars[rowIndex].size < textUnits) {
-            gridRowChars[rowIndex] = CharArray(textUnits)
-        }
-        if (rowInGrid) {
-            val chars = gridRowChars[rowIndex]
-            for (i in 0 until textUnits) chars[i] = buffer.char
-        }
-        val nextRecord = textPosition + textUnits * 2 + if (textUnits % 2 != 0) 2 else 0
-
-        val selectionBackground = session?.selectionBackground
-        val selectionForeground = session?.selectionForeground
-
-        buffer.position(cellsPosition)
-        val colCount = if (rowInGrid) minOf(snapshotCols, cols) else 0
-        val gridBase = rowIndex * cols
-        for (col in 0 until snapshotCols) {
-            val foreground = buffer.int
-            val background = buffer.int
-            val textOffset = buffer.short.toInt() and 0xFFFF
-            val textLength = buffer.short.toInt() and 0xFFFF
-            val flags = buffer.short.toInt() and 0xFFFF
-            val underlineStyle = buffer.short.toInt() and 0x7
-            if (col >= colCount) continue
-            if (col == selectionEnd && flags and FLAG_WIDE != 0) {
-                rowSelectionEndWide[rowIndex] = true
-            }
-            var effectiveForeground = if (flags and FLAG_FG_DEFAULT != 0) defaultForeground else foreground
-            var effectiveBackground = if (flags and FLAG_BG_NONE != 0) defaultBackground else background
-            if (flags and FLAG_INVERSE != 0) {
-                val swap = effectiveForeground
-                effectiveForeground = effectiveBackground
-                effectiveBackground = swap
-            }
-            if (selectionStart >= 0 && col >= selectionStart && col <= selectionEnd) {
-                if (selectionBackground != null) {
-                    effectiveBackground = selectionBackground
-                    if (selectionForeground != null) effectiveForeground = selectionForeground
-                } else {
-                    val swap = effectiveForeground
-                    effectiveForeground = effectiveBackground
-                    effectiveBackground = swap
-                }
-            }
-            gridForeground[gridBase + col] = effectiveForeground
-            gridBackground[gridBase + col] = effectiveBackground
-            gridTextOffset[gridBase + col] = textOffset
-            gridTextLength[gridBase + col] = textLength
-            gridFlags[gridBase + col] = flags or (underlineStyle shl 16)
-        }
-        buffer.position(nextRecord)
-        if (!rowInGrid) return
-
-        val top = (rowIndex * cellHeight).toFloat()
-        val bottom = top + cellHeight
-
-        if (drawBackground) {
-            if (!skipDefaultFill) {
-                fillPaint.color = defaultBackground
-                canvas.drawRect(0f, top, canvas.width.toFloat(), bottom, fillPaint)
-            }
-            // Coalesce adjacent cells with the same background into one
-            // rectangle. A colored TUI region used to cost one drawRect per
-            // cell per frame; runs keep the same pixels with far fewer calls.
-            var runStart = -1
-            var runColor = 0
-            var runEnd = -1
-            fun flushBackgroundRun() {
-                if (runStart < 0) return
-                fillPaint.color = runColor
-                canvas.drawRect(runStart * cellWidth, top, runEnd * cellWidth, bottom, fillPaint)
-                runStart = -1
-                runEnd = -1
-            }
-            for (col in 0 until colCount) {
-                val background = gridBackground[gridBase + col]
-                if (background == defaultBackground) {
-                    flushBackgroundRun()
-                    continue
-                }
-                val span = if (gridFlags[gridBase + col] and FLAG_WIDE != 0) 2 else 1
-                if (runStart >= 0 && background == runColor && col == runEnd) {
-                    runEnd = col + span
-                } else {
-                    flushBackgroundRun()
-                    runStart = col
-                    runEnd = col + span
-                    runColor = background
-                }
-            }
-            flushBackgroundRun()
-        }
-        if (!drawText) return
-
-        val rowChars = gridRowChars[rowIndex]
-        for (col in 0 until colCount) {
-            val flags = gridFlags[gridBase + col]
-            val textLength = gridTextLength[gridBase + col]
-            if (textLength == 0 || flags and FLAG_SPACER != 0 || flags and FLAG_INVISIBLE != 0) continue
-            val paint = stylePaint(flags)
-            paint.color = gridForeground[gridBase + col]
-            if (flags and FLAG_FAINT != 0) paint.alpha = FAINT_ALPHA
-            val x = col * cellWidth
-            val runWidth = if (flags and FLAG_WIDE != 0) cellWidth * 2 else cellWidth
-            val textOffset = gridTextOffset[gridBase + col]
-            val segments = BoxDrawingPainter.segmentsFor(rowChars[textOffset].code)
-            if (segments != 0) {
-                // Cell-exact strokes: the system font leaves gaps at cell edges.
-                BoxDrawingPainter.drawCell(
-                    canvas,
-                    boxStroke,
-                    fillPaint,
-                    boxArc,
-                    x,
-                    top,
-                    x + runWidth,
-                    bottom,
-                    segments,
-                    gridForeground[gridBase + col],
-                    gridBackground[gridBase + col],
-                )
-                continue
-            }
-            canvas.drawText(rowChars, textOffset, textLength, x, top + baseline, paint)
-            if (flags and FLAG_UNDERLINE != 0) {
-                drawUnderline(canvas, x, bottom, runWidth, flags ushr 16, paint)
-            }
-            if (flags and FLAG_STRIKETHROUGH != 0) {
-                val middle = top + cellHeight / 2f
-                canvas.drawRect(
-                    x,
-                    middle - underlineThickness / 2,
-                    x + runWidth,
-                    middle + underlineThickness / 2,
-                    paint,
-                )
-            }
-        }
-    }
-
-    private fun stylePaint(flags: Int): Paint = when {
-        flags and FLAG_BOLD != 0 && flags and FLAG_ITALIC != 0 -> boldItalicPaint
-        flags and FLAG_BOLD != 0 -> boldPaint
-        flags and FLAG_ITALIC != 0 -> italicPaint
-        else -> textPaint
-    }
-
-    private fun drawUnderline(canvas: Canvas, x: Float, bottom: Float, runWidth: Float, style: Int, paint: Paint) {
-        val thickness = underlineThickness
-        when (style) {
-            UNDERLINE_DOUBLE -> {
-                canvas.drawRect(x, bottom - 3 * thickness, x + runWidth, bottom - 2 * thickness, paint)
-                canvas.drawRect(x, bottom - thickness, x + runWidth, bottom, paint)
-            }
-            UNDERLINE_CURLY -> {
-                val amplitude = max(2f, thickness * 1.5f)
-                val halfPeriod = max(2f, thickness * 2)
-                underlinePath.reset()
-                underlinePath.moveTo(x, bottom - thickness / 2)
-                var waveX = x
-                var crest = true
-                while (waveX < x + runWidth) {
-                    waveX = minOf(waveX + halfPeriod, x + runWidth)
-                    underlinePath.lineTo(waveX, bottom - thickness / 2 - if (crest) amplitude else 0f)
-                    crest = !crest
-                }
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = thickness
-                canvas.drawPath(underlinePath, paint)
-                paint.style = Paint.Style.FILL
-            }
-            UNDERLINE_DOTTED -> {
-                val step = thickness * 3
-                var dotX = x
-                while (dotX < x + runWidth) {
-                    canvas.drawRect(dotX, bottom - thickness, minOf(dotX + thickness, x + runWidth), bottom, paint)
-                    dotX += step
-                }
-            }
-            UNDERLINE_DASHED -> {
-                val dash = runWidth / 4
-                var dashX = x
-                while (dashX < x + runWidth) {
-                    canvas.drawRect(dashX, bottom - thickness, minOf(dashX + dash, x + runWidth), bottom, paint)
-                    dashX += dash * 2
-                }
-            }
-            else -> canvas.drawRect(x, bottom - thickness, x + runWidth, bottom, paint)
-        }
-    }
-
-    private data class SelectionBounds(
-        val top: Int,
-        val topCol: Int,
-        val bottom: Int,
-        val bottomCol: Int,
-    )
-
-    private fun selectionBounds(): SelectionBounds? {
-        var top = -1
-        var bottom = -1
-        for (row in rowSelectionStart.indices) {
-            if (rowSelectionStart[row] >= 0) {
-                if (top < 0) top = row
-                bottom = row
-            }
-        }
-        if (top < 0) return null
-        return SelectionBounds(top, rowSelectionStart[top], bottom, rowSelectionEnd[bottom])
-    }
-
-    private fun selectionEndExtraCols(row: Int): Int = if (row < rowSelectionEndWide.size && rowSelectionEndWide[row]) 1 else 0
-
-    private fun clearSelection() {
-        session?.withTerminal { GhosttyVt.nativeClearSelection(it) }
-        selectionActive = false
-        draggingHandle = HANDLE_NONE
-        actionMode?.finish()
-        scheduleFrame()
-    }
-
-    private fun selectAllContent() {
-        val selected = session?.withTerminal { GhosttyVt.nativeSelectAll(it) } ?: return
-        if (selected) {
-            selectionActive = true
-            scheduleFrame()
-            actionMode?.invalidate()
-        }
-    }
-
-    private fun copySelection() {
-        val bytes = session?.withTerminal { GhosttyVt.nativeSelectionText(it) } ?: return
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText(null, String(bytes, Charsets.UTF_8)))
-        clearSelection()
+        val row = grid.readRow(
+            buffer,
+            snapshotCols,
+            painter.defaultForeground,
+            painter.defaultBackground,
+            session?.selectionForeground,
+            session?.selectionBackground,
+        )
+        if (row < 0) return
+        val drawnCols = minOf(snapshotCols, cols)
+        if (background) painter.drawBackground(canvas, grid, row, drawnCols, fillDefault)
+        if (text) painter.drawText(canvas, grid, row, drawnCols)
     }
 
     public fun pasteFromClipboard() {
@@ -1675,195 +1179,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
 
     private fun sendPaste(bytes: ByteArray) {
         val encoded = session?.withTerminal { GhosttyVt.nativeEncodePaste(it, bytes) } ?: return
-        if (selectionActive) clearSelection() else actionMode?.finish()
+        if (selection.active) selection.clear() else selection.closeMenu()
         sendToSession(encoded, GhosttyTerminalSession::sendRawInput)
-    }
-
-    private fun startTerminalActionMode() {
-        val current = actionMode
-        if (current != null) {
-            current.invalidate()
-            invalidateActionModeContentRect()
-            return
-        }
-        actionMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            startActionMode(
-                object : ActionMode.Callback2() {
-                    override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean =
-                        createTerminalActionMenu(menu)
-
-                    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean =
-                        prepareTerminalActionMenu(menu)
-
-                    override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean =
-                        handleTerminalActionItem(item)
-
-                    override fun onDestroyActionMode(mode: ActionMode) {
-                        actionMode = null
-                    }
-
-                    override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
-                        outRect.set(selectionContentRect())
-                    }
-                },
-                ActionMode.TYPE_FLOATING,
-            )
-        } else {
-            startActionMode(
-                object : ActionMode.Callback {
-                    override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean =
-                        createTerminalActionMenu(menu)
-
-                    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean =
-                        prepareTerminalActionMenu(menu)
-
-                    override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean =
-                        handleTerminalActionItem(item)
-
-                    override fun onDestroyActionMode(mode: ActionMode) {
-                        actionMode = null
-                    }
-                },
-            )
-        }
-    }
-
-    private fun createTerminalActionMenu(menu: Menu): Boolean {
-        menu.add(Menu.NONE, MENU_COPY, 0, android.R.string.copy)
-        menu.add(Menu.NONE, MENU_PASTE, 1, android.R.string.paste)
-        menu.add(Menu.NONE, MENU_SELECT_ALL, 2, android.R.string.selectAll)
-        return true
-    }
-
-    private fun prepareTerminalActionMenu(menu: Menu): Boolean {
-        menu.findItem(MENU_COPY)?.isVisible = selectionActive
-        return true
-    }
-
-    private fun handleTerminalActionItem(item: MenuItem): Boolean {
-        when (item.itemId) {
-            MENU_COPY -> copySelection()
-            MENU_PASTE -> pasteFromClipboard()
-            MENU_SELECT_ALL -> selectAllContent()
-            else -> return false
-        }
-        return true
-    }
-
-    private fun invalidateActionModeContentRect() {
-        val mode = actionMode ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) mode.invalidateContentRect()
-    }
-
-    private fun hideActionModeForDrag() {
-        val mode = actionMode ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) mode.hide(ACTION_MODE_DRAG_HIDE_MS)
-    }
-
-    private fun selectionContentRect(): Rect {
-        val bounds = selectionBounds()
-        return if (bounds != null) {
-            val singleRow = bounds.top == bounds.bottom
-            Rect(
-                if (singleRow) (bounds.topCol * cellWidth).toInt() else 0,
-                (bounds.top * cellHeight + gridOffsetY).toInt(),
-                if (singleRow) {
-                    ((bounds.bottomCol + 1 + selectionEndExtraCols(bounds.bottom)) * cellWidth).toInt()
-                } else {
-                    width
-                },
-                ((bounds.bottom + 1) * cellHeight + gridOffsetY).toInt(),
-            )
-        } else {
-            Rect(
-                (lastPressCol * cellWidth).toInt(),
-                (lastPressRow * cellHeight + gridOffsetY).toInt(),
-                ((lastPressCol + 1) * cellWidth).toInt(),
-                ((lastPressRow + 1) * cellHeight + gridOffsetY).toInt(),
-            )
-        }
-    }
-
-    private fun hitTestHandle(x: Float, y: Float): Int {
-        val bounds = selectionBounds() ?: return HANDLE_NONE
-        val slop = HANDLE_HIT_SLOP_DP * resources.displayMetrics.density
-        val handleHalfHeight = (handleDrawableEnd?.intrinsicHeight ?: 0) / 2f
-        val startX = bounds.topCol * cellWidth
-        val startY = (bounds.top + 1) * cellHeight + gridOffsetY + handleHalfHeight
-        val endX = (bounds.bottomCol + 1 + selectionEndExtraCols(bounds.bottom)) * cellWidth
-        val endY = (bounds.bottom + 1) * cellHeight + gridOffsetY + handleHalfHeight
-        val distanceToStart = hypot(x - startX, y - startY)
-        val distanceToEnd = hypot(x - endX, y - endY)
-        return when {
-            distanceToEnd <= slop && distanceToEnd <= distanceToStart -> {
-                dragAnchorCol = bounds.topCol
-                dragAnchorRow = bounds.top
-                dragBiasRows = 1
-                HANDLE_END
-            }
-            distanceToStart <= slop -> {
-                dragAnchorCol = bounds.bottomCol
-                dragAnchorRow = bounds.bottom
-                dragBiasRows = 1
-                HANDLE_START
-            }
-            else -> HANDLE_NONE
-        }
-    }
-
-    private fun dragSelection(x: Float, y: Float) {
-        session?.withTerminal { handle ->
-            val col = (x / cellWidth).toInt().coerceIn(0, cols - 1)
-            val row = (((y - gridOffsetY) / cellHeight).toInt() - dragBiasRows).coerceIn(0, rows - 1)
-            val edgeDelta = when {
-                row == 0 -> -1
-                row == rows - 1 -> 1
-                else -> 0
-            }
-            if (edgeDelta != 0) {
-                val before = GhosttyVt.nativeScrollbar(handle)?.get(1)
-                GhosttyVt.nativeScroll(handle, edgeDelta)
-                val after = GhosttyVt.nativeScrollbar(handle)?.get(1)
-                if (after != null && after != before) {
-                    dragAnchorRow = (dragAnchorRow - edgeDelta).coerceIn(0, rows - 1)
-                    lastScrollActivityAt = SystemClock.uptimeMillis()
-                }
-            }
-            GhosttyVt.nativeSetSelection(handle, dragAnchorCol, dragAnchorRow, col, row)
-        } ?: return
-        hideActionModeForDrag()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) magnifier?.show(x, y)
-        scheduleFrame()
-    }
-
-    private fun drawSelectionHandles(canvas: Canvas) {
-        if (!selectionActive) return
-        val bounds = selectionBounds() ?: return
-        val startDrawable = handleDrawableStart
-        val endDrawable = handleDrawableEnd
-        if (startDrawable == null || endDrawable == null) return
-        val startX = bounds.topCol * cellWidth
-        val startTop = ((bounds.top + 1) * cellHeight + gridOffsetY).toInt()
-        // Platform handle hotspots: 3/4 of the width for the left handle,
-        // 1/4 for the right (frameworks/base Editor.HandleView).
-        val startLeft = (startX - startDrawable.intrinsicWidth * 3 / 4f).toInt()
-        startDrawable.setBounds(
-            startLeft,
-            startTop,
-            startLeft + startDrawable.intrinsicWidth,
-            startTop + startDrawable.intrinsicHeight,
-        )
-        startDrawable.draw(canvas)
-        val endX = (bounds.bottomCol + 1 + selectionEndExtraCols(bounds.bottom)) * cellWidth
-        val endTop = ((bounds.bottom + 1) * cellHeight + gridOffsetY).toInt()
-        val endLeft = (endX - endDrawable.intrinsicWidth / 4f).toInt()
-        endDrawable.setBounds(
-            endLeft,
-            endTop,
-            endLeft + endDrawable.intrinsicWidth,
-            endTop + endDrawable.intrinsicHeight,
-        )
-        endDrawable.draw(canvas)
     }
 
     private fun readAnimatorDurationScale() {
@@ -1875,7 +1192,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
     }
 
     private fun syncBlinkTimer() {
-        val wants = cursorBlinks && cursorVisible && isAttachedToWindow && hasWindowFocus() &&
+        val wants = cursor.blinks && cursor.visible && isAttachedToWindow && hasWindowFocus() &&
             animatorDurationScale != 0f
         if (wants && !blinkScheduled) {
             blinkScheduled = true
@@ -1964,8 +1281,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         removeCallbacks(kittyTickRunnable)
         removeCallbacks(accessibilityTextRunnable)
         accessibilityTextPending = false
-        dismissMagnifier()
-        actionMode?.finish()
+        selection.dismissMagnifier()
+        selection.closeMenu()
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -1984,19 +1301,19 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         // off-screen.
         val root = canvas.save()
         canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
-        canvas.drawColor(defaultBackground)
+        canvas.drawColor(painter.defaultBackground)
         val bitmapSave = canvas.save()
         canvas.translate(0f, gridOffsetY - bitmapGridOffsetY)
         canvas.clipRect(0, 0, gridWidthPx, gridHeightPx + bitmapGridOffsetY)
         bitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         canvas.restoreToCount(bitmapSave)
-        drawKittyImages(canvas, gridOffsetY, layer = 2)
+        kitty.draw(canvas, gridOffsetY, layer = 2, gridWidthPx, gridHeightPx)
         val save = canvas.save()
         canvas.translate(0f, gridOffsetY)
         canvas.clipRect(0, 0, gridWidthPx, gridHeightPx)
-        drawCursor(canvas)
-        drawComposingText(canvas)
-        drawPasswordIndicator(canvas)
+        if (!cursor.blinks || !blinkScheduled || blinkPhaseOn) painter.drawCursor(canvas, grid, cursor)
+        composingText?.let { painter.drawComposingText(canvas, it, cols, cursor) }
+        if (passwordInput) painter.drawPasswordIndicator(canvas, cols, cursor)
         canvas.restoreToCount(save)
         if (transitionShiftPx != 0f) {
             if (abs(gridOffsetY) < 1f) {
@@ -2005,287 +1322,12 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 postInvalidateOnAnimation()
             }
         }
-        drawSelectionHandles(canvas)
-        drawScrollIndicator(canvas)
-        drawJumpToBottomChip(canvas)
+        selection.drawHandles(canvas)
+        if (localScrollUi) {
+            if (scrollIndicator.drawBar(canvas, width, height)) invalidate()
+            scrollIndicator.drawJumpChip(canvas)
+        }
         canvas.restoreToCount(root)
-    }
-
-    private fun updateKittyImages(handle: Long) {
-        val placements = GhosttyVt.nativeKittyPlacements(handle)
-        if (placements == null || placements.isEmpty()) {
-            kittyImages = emptyList()
-            kittyPlacementCount = 0
-            return
-        }
-        val images = ArrayList<KittyImage>(placements.size / 14)
-        var i = 0
-        while (i + 14 <= placements.size) {
-            val imageId = placements[i].toInt()
-            val generation = placements[i + 1]
-            val layer = placements[i + 2].toInt()
-            val z = placements[i + 3].toInt()
-            val col = placements[i + 4].toInt()
-            val row = placements[i + 5].toInt()
-            val pixelW = placements[i + 6].toInt()
-            val pixelH = placements[i + 7].toInt()
-            val sourceX = placements[i + 8].toInt()
-            val sourceY = placements[i + 9].toInt()
-            val sourceW = placements[i + 10].toInt()
-            val sourceH = placements[i + 11].toInt()
-            val xOffset = placements[i + 12].toInt()
-            val yOffset = placements[i + 13].toInt()
-            val bitmap = kittyBitmap(handle, imageId, generation)
-            if (bitmap != null && pixelW > 0 && pixelH > 0) {
-                val srcW = if (sourceW > 0) sourceW else bitmap.width
-                val srcH = if (sourceH > 0) sourceH else bitmap.height
-                val sx = sourceX.coerceIn(0, max(0, bitmap.width - 1))
-                val sy = sourceY.coerceIn(0, max(0, bitmap.height - 1))
-                val source = Rect(
-                    sx,
-                    sy,
-                    (sx + srcW).coerceAtMost(bitmap.width),
-                    (sy + srcH).coerceAtMost(bitmap.height),
-                )
-                val left = col * cellWidth + xOffset.toFloat()
-                val top = row * cellHeight + yOffset.toFloat()
-                images += KittyImage(
-                    bitmap,
-                    source,
-                    RectF(left, top, left + pixelW, top + pixelH),
-                    layer,
-                    z,
-                )
-            }
-            i += 14
-        }
-        images.sortWith(compareBy({ it.layer }, { it.z }))
-        kittyImages = images
-        kittyPlacementCount = images.size
-    }
-
-    private fun kittyBitmap(handle: Long, imageId: Int, generation: Long): Bitmap? {
-        val key = KittyKey(imageId, generation)
-        kittyCache.get(key)?.let { return it }
-        val data = GhosttyVt.nativeKittyImage(handle, imageId) ?: return null
-        if (data.size < 16) return null
-        val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-        val width = buffer.int
-        val height = buffer.int
-        val format = buffer.int
-        buffer.int
-        if (width <= 0 || height <= 0) return null
-        val pixelCount = width * height
-        val channels = when (format) {
-            KITTY_FORMAT_RGB -> 3
-            KITTY_FORMAT_GRAY -> 1
-            KITTY_FORMAT_GRAY_ALPHA -> 2
-            else -> 4
-        }
-        if (data.size < 16 + pixelCount * channels) return null
-        val argb = IntArray(pixelCount)
-        var offset = 16
-        if (format == KITTY_FORMAT_GRAY) {
-            for (index in 0 until pixelCount) {
-                val v = data[offset].toInt() and 0xFF
-                argb[index] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
-                offset += 1
-            }
-        } else if (format == KITTY_FORMAT_GRAY_ALPHA) {
-            for (index in 0 until pixelCount) {
-                val v = data[offset].toInt() and 0xFF
-                val a = data[offset + 1].toInt() and 0xFF
-                argb[index] = (a shl 24) or (v shl 16) or (v shl 8) or v
-                offset += 2
-            }
-        } else if (channels == 4) {
-            for (index in 0 until pixelCount) {
-                val r = data[offset].toInt() and 0xFF
-                val g = data[offset + 1].toInt() and 0xFF
-                val b = data[offset + 2].toInt() and 0xFF
-                val a = data[offset + 3].toInt() and 0xFF
-                argb[index] = (a shl 24) or (r shl 16) or (g shl 8) or b
-                offset += 4
-            }
-        } else {
-            for (index in 0 until pixelCount) {
-                val r = data[offset].toInt() and 0xFF
-                val g = data[offset + 1].toInt() and 0xFF
-                val b = data[offset + 2].toInt() and 0xFF
-                argb[index] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-                offset += 3
-            }
-        }
-        val bitmap = Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
-        kittyCache.put(key, bitmap)
-        return bitmap
-    }
-
-    private fun drawKittyImages(canvas: Canvas, yOffset: Float, layer: Int) {
-        if (kittyImages.isEmpty()) return
-        val save = canvas.save()
-        canvas.translate(0f, yOffset)
-        canvas.clipRect(0f, 0f, gridWidthPx.toFloat(), gridHeightPx.toFloat())
-        for (image in kittyImages) {
-            if (image.layer != layer) continue
-            canvas.drawBitmap(image.bitmap, image.source, image.dest, kittyPaint)
-        }
-        canvas.restoreToCount(save)
-    }
-
-    private fun drawComposingText(canvas: Canvas) {
-        val composing = composingText
-        if (composing.isNullOrEmpty() || cursorX < 0 || cursorY < 0) return
-        val textWidth = textPaint.measureText(composing)
-        var left = cursorX * cellWidth
-        val viewRight = cols * cellWidth
-        if (left + textWidth > viewRight) left = max(0f, viewRight - textWidth)
-        val top = (cursorY * cellHeight).toFloat()
-        fillPaint.color = defaultForeground
-        canvas.drawRect(left, top, left + textWidth, top + cellHeight, fillPaint)
-        textPaint.color = defaultBackground
-        canvas.drawText(composing, left, top + baseline, textPaint)
-    }
-
-    private fun drawPasswordIndicator(canvas: Canvas) {
-        if (!passwordInput || cursorX < 0 || cursorY < 0) return
-        val size = cellHeight * 0.5f
-        var left = (cursorX + 1) * cellWidth + size * 0.25f
-        if (left + size > cols * cellWidth) left = max(0f, cursorX * cellWidth - size * 1.25f)
-        val top = cursorY * cellHeight + (cellHeight - size) / 2f
-        cursorPaint.color = if (cursorColor != 0) cursorColor else defaultForeground
-        cursorPaint.style = Paint.Style.STROKE
-        cursorPaint.strokeWidth = underlineThickness
-        val shackleRadius = size * 0.28f
-        canvas.drawArc(
-            left + size / 2 - shackleRadius,
-            top,
-            left + size / 2 + shackleRadius,
-            top + shackleRadius * 2,
-            180f,
-            180f,
-            false,
-            cursorPaint,
-        )
-        cursorPaint.style = Paint.Style.FILL
-        canvas.drawRoundRect(
-            left,
-            top + shackleRadius,
-            left + size,
-            top + size,
-            underlineThickness,
-            underlineThickness,
-            cursorPaint,
-        )
-    }
-
-    private fun drawScrollIndicator(canvas: Canvas) {
-        if (!localScrollUi || scrollbarTotal <= scrollbarLen) return
-        val elapsed = SystemClock.uptimeMillis() - lastScrollActivityAt
-        if (elapsed > SCROLLBAR_FADE_END_MS) return
-        val alpha = if (elapsed <= SCROLLBAR_FADE_START_MS) {
-            255
-        } else {
-            (255 * (SCROLLBAR_FADE_END_MS - elapsed) / (SCROLLBAR_FADE_END_MS - SCROLLBAR_FADE_START_MS)).toInt()
-        }
-        val density = resources.displayMetrics.density
-        val barWidth = 3 * density
-        val right = width - 2 * density
-        val trackHeight = height.toFloat()
-        val top = trackHeight * scrollbarOffset / scrollbarTotal
-        val thumbHeight = max(16 * density, trackHeight * scrollbarLen / scrollbarTotal)
-        scrollbarPaint.color = SCROLLBAR_COLOR
-        scrollbarPaint.alpha = alpha
-        canvas.drawRoundRect(
-            right - barWidth,
-            top,
-            right,
-            (top + thumbHeight).coerceAtMost(trackHeight),
-            barWidth / 2,
-            barWidth / 2,
-            scrollbarPaint,
-        )
-        if (elapsed > SCROLLBAR_FADE_START_MS) invalidate()
-    }
-
-    private fun drawJumpToBottomChip(canvas: Canvas) {
-        if (!localScrollUi || scrollbarTotal <= 0 ||
-            scrollbarOffset + scrollbarLen >= scrollbarTotal
-        ) return
-        val density = resources.displayMetrics.density
-        val radius = JUMP_CHIP_RADIUS_DP * density
-        jumpChipPaint.style = Paint.Style.FILL
-        jumpChipPaint.color = JUMP_CHIP_BACKGROUND
-        canvas.drawCircle(jumpChipCenterX, jumpChipCenterY, radius, jumpChipPaint)
-        val span = radius * JUMP_CHIP_ARROW_SPAN_SCALE
-        jumpChipArrow.reset()
-        jumpChipArrow.moveTo(jumpChipCenterX - span, jumpChipCenterY - span * 0.5f)
-        jumpChipArrow.lineTo(jumpChipCenterX, jumpChipCenterY + span * 0.5f)
-        jumpChipArrow.lineTo(jumpChipCenterX + span, jumpChipCenterY - span * 0.5f)
-        jumpChipPaint.style = Paint.Style.STROKE
-        jumpChipPaint.strokeWidth = JUMP_CHIP_STROKE_DP * density
-        jumpChipPaint.color = JUMP_CHIP_ARROW_COLOR
-        canvas.drawPath(jumpChipArrow, jumpChipPaint)
-    }
-
-    private fun drawCursor(canvas: Canvas) {
-        if (!cursorVisible || cursorX < 0 || cursorY < 0) return
-        if (cursorBlinks && blinkScheduled && !blinkPhaseOn) return
-        cursorPaint.color = if (cursorColor != 0) cursorColor else defaultForeground
-        when (cursorStyle) {
-            CURSOR_STYLE_BAR -> {
-                cursorPaint.style = Paint.Style.FILL
-                val x = cursorX * cellWidth
-                canvas.drawRect(x, (cursorY * cellHeight).toFloat(), x + cellWidth / 4, ((cursorY + 1) * cellHeight).toFloat(), cursorPaint)
-            }
-            CURSOR_STYLE_UNDERLINE -> {
-                cursorPaint.style = Paint.Style.FILL
-                val x = cursorX * cellWidth
-                val bottom = ((cursorY + 1) * cellHeight).toFloat()
-                canvas.drawRect(x, bottom - cellHeight / 4f, x + cellWidth, bottom, cursorPaint)
-            }
-            CURSOR_STYLE_BLOCK_HOLLOW -> {
-                cursorPaint.style = Paint.Style.STROKE
-                cursorPaint.strokeWidth = underlineThickness
-                val x = cursorX * cellWidth
-                canvas.drawRect(x, (cursorY * cellHeight).toFloat(), x + cellWidth, ((cursorY + 1) * cellHeight).toFloat(), cursorPaint)
-            }
-            else -> drawBlockCursor(canvas)
-        }
-    }
-
-    private fun drawBlockCursor(canvas: Canvas) {
-        cursorPaint.style = Paint.Style.FILL
-        if (cursorY >= rows || cursorX >= cols || gridForeground.size != rows * cols) {
-            val x = cursorX * cellWidth
-            canvas.drawRect(x, (cursorY * cellHeight).toFloat(), x + cellWidth, ((cursorY + 1) * cellHeight).toFloat(), cursorPaint)
-            return
-        }
-        val gridBase = cursorY * cols
-        var startCol = cursorX
-        if (gridFlags[gridBase + startCol] and FLAG_SPACER != 0 && startCol > 0 &&
-            gridFlags[gridBase + startCol - 1] and FLAG_WIDE != 0
-        ) {
-            startCol--
-        }
-        val flags = gridFlags[gridBase + startCol]
-        val span = if (flags and FLAG_WIDE != 0) 2 else 1
-        val x = startCol * cellWidth
-        val top = (cursorY * cellHeight).toFloat()
-        val bottom = top + cellHeight
-        canvas.drawRect(x, top, x + span * cellWidth, bottom, cursorPaint)
-        val textLength = gridTextLength[gridBase + startCol]
-        if (textLength == 0 || flags and FLAG_INVISIBLE != 0) return
-        val paint = stylePaint(flags)
-        paint.color = gridBackground[gridBase + startCol]
-        canvas.drawText(
-            gridRowChars[cursorY],
-            gridTextOffset[gridBase + startCol],
-            textLength,
-            x,
-            top + baseline,
-            paint,
-        )
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
@@ -2293,7 +1335,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             val vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
             if (vertical != 0f) {
                 val handled = session?.withTerminal { handle ->
-                    val col = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                    val col = colAt(event.x)
                     val row = rowAt(event.y)
                     scrollContent(handle, if (vertical > 0f) -WHEEL_SCROLL_ROWS else WHEEL_SCROLL_ROWS, col, row)
                     // A mouse/trackpad has no ACTION_UP to flush the page
@@ -2323,69 +1365,22 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             if (handleSecondaryMouse(event)) return true
-            if (!selectionActive && handlePrimaryMouse(event)) return true
+            if (!selection.active && handlePrimaryMouse(event)) return true
         }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             scroller.abortAnimation()
             wheelRowAccumulator = 0f
             mouseWheelAccumulator = 0
-            gestureDownCol = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+            gestureDownCol = colAt(event.x)
             gestureDownRow = rowAt(event.y)
         }
         scaleDetector.onTouchEvent(event)
         if (scaleDetector.isInProgress) {
-            if (draggingHandle != HANDLE_NONE) {
-                draggingHandle = HANDLE_NONE
-                dismissMagnifier()
-                invalidateActionModeContentRect()
-            }
+            selection.cancelDrag()
             gestureDetector.onTouchEvent(event)
             return true
         }
-        if (selectionActive) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    draggingHandle = hitTestHandle(event.x, event.y)
-                    if (draggingHandle != HANDLE_NONE) {
-                        dragPastSlop = true
-                        hideActionModeForDrag()
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_POINTER_DOWN -> if (draggingHandle != HANDLE_NONE) {
-                    draggingHandle = HANDLE_NONE
-                    dismissMagnifier()
-                    invalidateActionModeContentRect()
-                }
-                MotionEvent.ACTION_MOVE -> if (draggingHandle != HANDLE_NONE) {
-                    if (dragAnchorPending) {
-                        // selectionBounds() is filled by the render pass; the
-                        // long-press runs before that frame, so the first move
-                        // is the earliest reliable point to read the word start.
-                        val bounds = selectionBounds()
-                        if (bounds != null) {
-                            dragAnchorCol = bounds.topCol
-                            dragAnchorRow = bounds.top
-                            dragAnchorPending = false
-                        }
-                    }
-                    if (!dragPastSlop) {
-                        if (hypot(event.x - longPressX, event.y - longPressY) < touchSlop) return true
-                        dragPastSlop = true
-                    }
-                    dragSelection(event.x, event.y)
-                    return true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    if (draggingHandle != HANDLE_NONE) {
-                        draggingHandle = HANDLE_NONE
-                        dragAnchorPending = false
-                        dismissMagnifier()
-                        if (actionMode != null) invalidateActionModeContentRect() else startTerminalActionMode()
-                        return true
-                    }
-            }
-        }
+        if (selection.active && selection.onTouch(event)) return true
         return gestureDetector.onTouchEvent(event) || super.onTouchEvent(event)
     }
 
@@ -2403,7 +1398,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                     if (GhosttyVt.nativeViewportState(handle) and GhosttyVt.VIEWPORT_MOUSE_TRACKING == 0) {
                         return@withTerminal
                     }
-                    val col = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                    val col = colAt(event.x)
                     val row = rowAt(event.y)
                     sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_PRESS, GhosttyVt.MOUSE_BUTTON_LEFT, col, row)
                     tracked = true
@@ -2412,7 +1407,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                     primaryMouseDown = true
                     scroller.abortAnimation()
                     requestFocus()
-                    gestureDownCol = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                    gestureDownCol = colAt(event.x)
                     gestureDownRow = rowAt(event.y)
                 }
                 return tracked
@@ -2420,7 +1415,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 if (!primaryMouseDown) return false
                 session?.withTerminal { handle ->
-                    val col = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                    val col = colAt(event.x)
                     val row = rowAt(event.y)
                     sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_MOTION, GhosttyVt.MOUSE_BUTTON_LEFT, col, row)
                 }
@@ -2430,7 +1425,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 if (!primaryMouseDown) return false
                 primaryMouseDown = false
                 session?.withTerminal { handle ->
-                    val col = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                    val col = colAt(event.x)
                     val row = rowAt(event.y)
                     sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_RELEASE, GhosttyVt.MOUSE_BUTTON_LEFT, col, row)
                 }
@@ -2448,7 +1443,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                     event.buttonState and MotionEvent.BUTTON_TERTIARY != 0 -> GhosttyVt.MOUSE_BUTTON_MIDDLE
                     else -> return false
                 }
-                val col = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                val col = colAt(event.x)
                 val row = rowAt(event.y)
                 val tracked = session?.withTerminal { handle ->
                     if (GhosttyVt.nativeViewportState(handle) and GhosttyVt.VIEWPORT_MOUSE_TRACKING == 0) {
@@ -2462,9 +1457,8 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                     return true
                 }
                 if (button == GhosttyVt.MOUSE_BUTTON_RIGHT) {
-                    lastPressCol = col
-                    lastPressRow = row
-                    startTerminalActionMode()
+                    selection.pressedAt(col, row)
+                    selection.showMenu()
                 } else {
                     pasteFromClipboard()
                 }
@@ -2473,7 +1467,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 if (secondaryMouseButton == 0) return false
                 session?.withTerminal { handle ->
-                    val col = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                    val col = colAt(event.x)
                     val row = rowAt(event.y)
                     sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_MOTION, secondaryMouseButton, col, row)
                 }
@@ -2484,7 +1478,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 val releasedButton = secondaryMouseButton
                 secondaryMouseButton = 0
                 session?.withTerminal { handle ->
-                    val col = (event.x / cellWidth).toInt().coerceIn(0, cols - 1)
+                    val col = colAt(event.x)
                     val row = rowAt(event.y)
                     sendMouseReport(handle, GhosttyVt.MOUSE_ACTION_RELEASE, releasedButton, col, row)
                 }
@@ -2510,12 +1504,12 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        return TerminalInputConnection()
+        return TerminalInputConnection(this)
     }
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && (selectionActive || actionMode != null)) {
-            if (event.action == KeyEvent.ACTION_DOWN) clearSelection()
+        if (keyCode == KeyEvent.KEYCODE_BACK && (selection.isShowing)) {
+            if (event.action == KeyEvent.ACTION_DOWN) selection.clear()
             return true
         }
         return super.onKeyPreIme(keyCode, event)
@@ -2525,7 +1519,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = handleKeyEvent(event) || super.onKeyUp(keyCode, event)
 
-    private fun handleKeyEvent(event: KeyEvent): Boolean {
+    internal fun handleKeyEvent(event: KeyEvent): Boolean {
         val activeSession = session ?: return false
         if (!activeSession.terminalAlive) return false
         if (activeSession.isFinished) {
@@ -2548,7 +1542,7 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         ) {
             val deltaRows = if (event.keyCode == KeyEvent.KEYCODE_PAGE_UP) -rows else rows
             activeSession.withTerminal { GhosttyVt.nativeScroll(it, deltaRows) }
-            lastScrollActivityAt = SystemClock.uptimeMillis()
+            scrollIndicator.noteActivity()
             scheduleFrame()
             return true
         }
@@ -2597,33 +1591,6 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         return true
     }
 
-    private fun detectUrlAt(row: Int, col: Int): String? {
-        if (row >= rows || gridForeground.size != rows * cols || row >= gridRowChars.size) return null
-        val rowChars = gridRowChars[row]
-        val builder = StringBuilder(cols)
-        val columnStart = IntArray(cols)
-        val gridBase = row * cols
-        for (c in 0 until cols) {
-            columnStart[c] = builder.length
-            val flags = gridFlags[gridBase + c]
-            if (flags and FLAG_SPACER != 0) continue
-            val textLength = gridTextLength[gridBase + c]
-            val textOffset = gridTextOffset[gridBase + c]
-            if (textLength == 0 || textOffset + textLength > rowChars.size) {
-                builder.append(' ')
-            } else {
-                builder.append(rowChars, textOffset, textLength)
-            }
-        }
-        val pressIndex = columnStart[col.coerceIn(0, cols - 1)]
-        for (match in urlPattern.findAll(builder)) {
-            if (pressIndex >= match.range.first && pressIndex <= match.range.last) {
-                return match.value.trimEnd('.', ',', ';', ':', ')', ']', '>', '"', '\'')
-            }
-        }
-        return null
-    }
-
     private fun showLinkMenu(url: String) {
         uiHandler.showLinkMenu(
             context,
@@ -2645,67 +1612,16 @@ public class GhosttyTerminalView @JvmOverloads constructor(
         )
     }
 
-    private fun updateComposingText(text: String?) {
+    internal fun updateComposingText(text: String?) {
         val newText = text?.takeIf { it.isNotEmpty() }
         if (composingText == newText) return
         composingText = newText
         invalidate()
     }
 
-    private inner class TerminalInputConnection : BaseInputConnection(this@GhosttyTerminalView, true) {
-        override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
-            super.commitText(text, newCursorPosition)
-            flushEditable()
-            return true
-        }
-
-        override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
-            super.setComposingText(text, newCursorPosition)
-            updateComposingText(editable?.toString())
-            return true
-        }
-
-        override fun finishComposingText(): Boolean {
-            super.finishComposingText()
-            flushEditable()
-            return true
-        }
-
-        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            repeat(beforeLength) {
-                sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-                sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
-            }
-            return super.deleteSurroundingText(beforeLength, afterLength)
-        }
-
-        private fun flushEditable() {
-            updateComposingText(null)
-            val content = editable ?: return
-            if (content.isNotEmpty()) sendText(content.toString())
-            content.clear()
-        }
-
-        override fun performEditorAction(actionCode: Int): Boolean {
-            sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-            sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-            return true
-        }
-
-        override fun sendKeyEvent(event: KeyEvent): Boolean {
-            if (handleKeyEvent(event)) return true
-            return super.sendKeyEvent(event)
-        }
-    }
-
     public companion object {
         /** xterm convention: one wheel notch advances about three rows. */
         private const val MOUSE_WHEEL_ROWS_PER_NOTCH = 3
-        private const val STRIDE_PROBE_SETTLE_MS = 300L
-        private const val STRIDE_PREFS = "ghostty_wheel_strides"
-
-        /** Learned rows per wheel notch, by [wheelStrideKey]; process-wide. */
-        private val learnedWheelStrides = HashMap<String, Int>()
         /** A fling can carry hundreds of rows; cap input per frame so the
          *  remote app is not flooded (it kept scrolling after the finger). */
         private const val MAX_WHEEL_NOTCHES_PER_EVENT = 4
@@ -2725,80 +1641,27 @@ public class GhosttyTerminalView @JvmOverloads constructor(
                 fontSizeSp,
                 displayMetrics,
             )
-            return measureCellSize(paint)
+            return GridPainter.measureCellSize(paint)
         }
-
-        private fun measureCellSize(paint: Paint): GhosttyCellSize = GhosttyCellSize(
-            paint.measureText("M"),
-            ceil(paint.fontMetrics.descent - paint.fontMetrics.ascent).toInt(),
-        )
 
         private const val TAG = "GhosttyTerminalView"
         private const val PINCH_SCALE_STEP = 0.1f
         private const val BLINK_INTERVAL_MS = 600L
-        private const val FAINT_ALPHA = 160
-        private const val KITTY_FORMAT_RGB = 0
-        private const val KITTY_FORMAT_GRAY_ALPHA = 3
-        private const val KITTY_FORMAT_GRAY = 4
         private const val WHEEL_SCROLL_ROWS = 3
         private const val FLING_TRACKING_VELOCITY_SCALE = 0.25f
         private const val PROGRAM_FLING_VELOCITY_SCALE = 0.7f
-        private const val ACTION_MODE_DRAG_HIDE_MS = 300L
         private const val ACCESSIBILITY_TEXT_DELAY_MS = 500L
 
         private const val SNAPSHOT_VERSION = 2
         private const val HEADER_BYTES = 60
-        private const val ROW_HEADER_BYTES = 16
-        private const val CELL_RECORD_BYTES = 16
         private const val TEXT_UNITS_PER_CELL = 32
         private const val DIRTY_FULL = 2
         private const val SNAPSHOT_SYNC_DEFERRED = -2
-
-        private const val CURSOR_STYLE_BAR = 0
-        private const val CURSOR_STYLE_BLOCK = 1
-        private const val CURSOR_STYLE_UNDERLINE = 2
-        private const val CURSOR_STYLE_BLOCK_HOLLOW = 3
-
-        private const val FLAG_BOLD = 1 shl 0
-        private const val FLAG_ITALIC = 1 shl 1
-        private const val FLAG_FAINT = 1 shl 2
-        private const val FLAG_UNDERLINE = 1 shl 3
-        private const val FLAG_STRIKETHROUGH = 1 shl 4
-        private const val FLAG_INVERSE = 1 shl 5
-        private const val FLAG_INVISIBLE = 1 shl 6
-        private const val FLAG_WIDE = 1 shl 7
-        private const val FLAG_SPACER = 1 shl 8
-        private const val FLAG_FG_DEFAULT = 1 shl 9
-        private const val FLAG_BG_NONE = 1 shl 10
-
-        private const val UNDERLINE_DOUBLE = 2
-        private const val UNDERLINE_CURLY = 3
-        private const val UNDERLINE_DOTTED = 4
-        private const val UNDERLINE_DASHED = 5
-
-        private const val HANDLE_NONE = 0
-        private const val HANDLE_START = 1
-        private const val HANDLE_END = 2
-        private const val HANDLE_HIT_SLOP_DP = 24f
-
-        private const val MENU_COPY = 1
-        private const val MENU_PASTE = 2
-        private const val MENU_SELECT_ALL = 3
 
         private const val SYNC_OUTPUT_RETRY_MS = 32L
         private const val IME_REQUEST_TIMEOUT_MS = 1000L
         private const val IME_TRANSITION_MS = 250f
         private const val RESIZE_SETTLE_MS = 48L
 
-        private const val SCROLLBAR_FADE_START_MS = 800L
-        private const val SCROLLBAR_FADE_END_MS = 1400L
-        private const val SCROLLBAR_COLOR = 0xB3AAAAAA.toInt()
-        private const val JUMP_CHIP_RADIUS_DP = 18f
-        private const val JUMP_CHIP_CENTER_OFFSET_DP = 32f
-        private const val JUMP_CHIP_TAP_SLOP_SCALE = 1.5f
-        private const val JUMP_CHIP_ARROW_SPAN_SCALE = 0.45f
-        private const val JUMP_CHIP_STROKE_DP = 2f
-        private const val JUMP_CHIP_BACKGROUND = 0xCC2A2A2E.toInt()
-        private const val JUMP_CHIP_ARROW_COLOR = 0xFFE0E0E0.toInt()
     }
 }
